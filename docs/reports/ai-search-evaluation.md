@@ -185,3 +185,45 @@ Priority: P0 = do first, P1 = biggest quality gain, P2 = agent quality, P3 = sca
 | Arabic | الصبر | patience passages |
 | Narrow | divorce waiting period | 2:228, 2:234, 65:4 |
 | Out of corpus | how to make biryani | no answer, no render |
+
+## 6. Improvement loop (2026-12-09)
+
+Ten rounds of measure → change → measure, on a local copy of the production database
+(`tafseer_v2`). Harness: `evals/` (see `evals/README.md`). Judge `anthropic/claude-sonnet-5.5`
+unless noted; 20 scenarios, up to 3 turns each; scores 1-10. Judge noise is about ±0.2.
+
+| Round | Change | Overall | Acc | Help | Ease | Goal met | Quotes ok | Unsup. cites | Lost text | Mean s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| r00 | baseline | 5.50 | 6.00 | 6.28 | 4.22 | 3/18 | 0.91 | 62 | 52 | 30.7 |
+| r01 | stream relay, grounded prompt, ref lookup, ranged get_surah, no-match gate, chat Markdown + citation links | 6.35 | 6.22 | 6.61 | 6.22 | 7/18 | 0.93 | 18 | 5 | 32.0 |
+| r02 | search layer rebuild: inline ayah markers, contextual embeddings, folded headings, translation rows | 6.81 | 7.00 | 7.06 | 6.39 | 8/18 | 0.94 | 30 | 8 | 31.0 |
+| r03 | final-answer event, full renders (14-ayah cap removed), surah-scoped passage reads | 7.02 | 6.60 | 7.30 | 7.15 | 13/20 | 0.90 | 16 | 0 | 23.1 |
+| r04 | model test: claude-haiku-5.5 / deepseek-v4.1-flash (not kept) | 6.97 / 6.80 | 7.00 / 6.35 | 6.80 / 7.10 | 7.10 / 6.95 | 8 / 11 of 20 | | | | 12.7 / 21.7 |
+| r05 | quote guard on the shown answer, `surah_overview` tool | **7.23** | 7.15 | 7.30 | 7.25 | 12/20 | 0.92 | 10 | 0 | 24.0 |
+| r06 | reader-claim guard, Arabic style rule | 6.87 | 6.85 | 7.05 | 6.70 | 12/20 | 0.89 | 12 | 0 | 29.0 |
+| r07 | `check_answer` tool (full draft) + conversation evidence | 6.97 | 7.20 | 7.00 | 6.70 | 11/20 | 1.00 | 1 | 0 | 37.9 |
+| r08 | corpus map in the prompt, follow-up chips, light `check_answer` | 7.20 | **7.25** | 7.30 | 7.05 | **13/20** | 1.00 | 8 | 0 | 35.5 |
+| r09 | model test: claude-haiku-5.5 on the full stack (not kept) | 6.75 | 7.10 | 6.45 | 6.70 | 5/20 | 1.00 | 8 | 0 | 12.6 |
+| r10 | drop tool narration from the answer, one list item per line (judge: haiku-5.5; r08 re-judged by haiku = 6.48 / 5.80 / 7.00 / 6.65, 9/20) | 6.82* | 6.25* | 7.25* | 6.95* | 10/20* | 1.00 | 5 | 0 | 42.6 |
+
+\* Judged by `anthropic/claude-haiku-5.5` to save credits; compare with the r08 re-judge, not with the Sonnet rows.
+
+Retrieval (30 golden queries): hit@12 27/30 → 30/30, MRR 0.69 → 0.90, response-document precision
+0.35 → 0.49, out-of-corpus query renders 9 → 0 ayat. Reciprocal Rank Fusion with OR keywords and
+synonyms was tried and dropped (MRR 0.81; weighted 0.90 — no gain over the current fusion).
+
+### What still limits the score
+
+- **Latency.** glm-5.3-flash needs 24-38 s per turn with the check step. Haiku is 3× faster but less
+  helpful (fewer, shallower answers). A faster model with glm's thoroughness is the next lever.
+- **Synthesis presented as commentary.** The model still states its own conclusions as the author's
+  view in some turns. Prompt rules reduced it; a grounding check by a second model is the next step.
+- **Corpus gaps.** Some ayat have no entry (2:257, 2:49-61, 2:72). The agent now says so, but users
+  asking for those passages stay partly unserved.
+
+### To ship
+
+1. Deploy the branch (`feat/ai-search-loop`): app + agent server.
+2. Rebuild the production search layer with the new `build_search.py` (re-embeds ~10k rows, ~$0.05):
+   `cd ingestion && python -m tafseer_ingest.build_search` with `DATABASE_URL` set to production.
+3. Keep `TAFSEER_CHAT_MODEL=glm-5.3-flash`.

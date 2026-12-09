@@ -1,5 +1,4 @@
 import { createServer } from "node:http";
-import { appendFileSync } from "node:fs";
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -89,7 +88,6 @@ async function handleAsk(
   let runEnded = false;
   stream.start(async (events) => {
     for (const event of events) {
-      if (process.env.AGENT_DEBUG_EVENTS) appendFileSync(process.env.AGENT_DEBUG_EVENTS, JSON.stringify(event) + "\n");
       if (event.type === "run_end") runEnded = true;
       await mapEvent(event, harness, conversation.id, send, text, rendered, ctx);
     }
