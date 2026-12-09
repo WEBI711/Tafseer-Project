@@ -125,7 +125,8 @@ export async function surahView(number: number): Promise<SurahView | null> {
         for (const a of u.arabic_lines ?? []) push({ kind: "arabic", text: a, ref_surah: null, ref_ayah: null, section_id: null });
         const t = u.translation;
         if (t) {
-          const ayah = Number((t.ref.split(/[:\s]/)[1] ?? "").replace(/\D/g, "")) || null;
+          // "2:255", "2 : 204 , 205" or a bare "253" (same surah): the first ayah number.
+          const ayah = Number(/(?:\d+\s*:\s*)?(\d+)/.exec(t.ref)?.[1]) || null;
           push({ kind: "translation", text: t.text, ref_surah: t.ref_surah, ref_ayah: ayah, section_id: null });
         }
         for (const c of commByUnit.get(`${sec.id}:${u.ord}`) ?? []) {
@@ -418,5 +419,5 @@ export async function buildDoc(
       (rank.get(`${a.surah_number}:${a.ayah_number}`) ?? Infinity) -
       (rank.get(`${b.surah_number}:${b.ayah_number}`) ?? Infinity),
   );
-  return groupIntoDoc(ordered.map((r) => ({ ...r, score: 1 })), title);
+  return groupIntoDoc(ordered.map((r) => ({ ...r, score: 1 })), title, refs.length);
 }

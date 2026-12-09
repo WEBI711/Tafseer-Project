@@ -26,7 +26,9 @@ export async function llm(model: string, messages: ChatMessage[], maxTokens = 15
 
 export type AgentReply = {
   conversationId?: string;
+  /** What the user ends with: the final text, or the streamed deltas when no final came. */
   answer: string;
+  streamed: string;
   tools: { name: string; args: Record<string, unknown> }[];
   docs: { title: string; refs: string[] }[];
   error?: string;
@@ -42,18 +44,20 @@ export async function ask(agentUrl: string, text: string, conversationId?: strin
     body: JSON.stringify({ query: text, conversationId }),
   });
   const body = await res.text();
-  const reply: AgentReply = { answer: "", tools: [], docs: [], ms: 0 };
+  const reply: AgentReply = { answer: "", streamed: "", tools: [], docs: [], ms: 0 };
   for (const block of body.split("\n\n")) {
     const event = /^event: (.+)$/m.exec(block)?.[1];
     const data = /^data: (.+)$/m.exec(block)?.[1];
     if (!event || !data) continue;
     const d = JSON.parse(data);
     if (event === "session") reply.conversationId = String(d.conversationId);
-    if (event === "delta") reply.answer += d.text;
+    if (event === "delta") reply.streamed += d.text;
+    if (event === "final") reply.answer = d.text;
     if (event === "tool") reply.tools.push({ name: d.name, args: d.args ?? {} });
     if (event === "doc") reply.docs.push({ title: d.doc.query, refs: docRefs(d.doc) });
     if (event === "error") reply.error = d.message;
   }
+  if (!reply.answer) reply.answer = reply.streamed;
   reply.ms = Date.now() - t0;
   return reply;
 }

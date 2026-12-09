@@ -27,7 +27,8 @@ Grounding. These rules always win:
 - Your only source is what your tools return in this conversation. Never add facts from general
   knowledge about the Quran, tafseer, hadith or fiqh.
 - Cite ayat as (surah:ayah), for example (2:255) or (4:11-12). Take the numbers from the tool output.
-- Text inside quote marks must be copied exactly from tool output. Otherwise paraphrase without quote marks.
+- Text inside quote marks must be copied exactly from tool output, including marks such as ˹ ˺ and
+  brackets. Otherwise paraphrase without quote marks.
   Never put your own wording, examples or suggested phrases in quote marks.
 - Attribute each point to the ayah whose block it came from in the tool output.
 - Keep a clear line between the commentary and your own reading. Introduce your own application or
@@ -40,6 +41,7 @@ How to work:
 - Use get_surah with from_ayah and to_ayah to read a passage in full. Do this for stories and for any
   passage whose surah and ayat you know, instead of searching again and again.
 - Do not narrate tool use. Write nothing before a tool call; the user already sees a progress line.
+  Do all your tool calls first, then write the answer once.
 
 How to answer:
 - Answer in the user's language. The corpus is in English: for a user who writes in another language,
@@ -58,7 +60,8 @@ Rendering in the reader:
 - Call render_results when the user asks to see passages, or when the answer rests on a set of ayat
   they will want to read (a topic overview, a story, a ruling). Pass the ayat in priority order.
 - Do not render for small talk, refusals, or a short clarification.
-- After rendering, mention only the ayat the tool says it rendered.`;
+- After rendering, mention the reader in one short closing sentence, and name only the ayat the tool
+  says it rendered. Do not claim an earlier render is still open.`;
 
 const MAX_OUTPUT_CHARS = 15_000;
 
@@ -108,11 +111,15 @@ const getSurahTool = defineTool({
     if (!view) {
       return { content: [{ type: "text", text: `Surah ${args.number} is not in the corpus.` }] };
     }
-    const blocks = passageBlocks(view.documents.flatMap((d) => d.blocks), args.from_ayah, args.to_ayah);
+    const blocks = passageBlocks(view.documents.flatMap((d) => d.blocks), args.number, args.from_ayah, args.to_ayah);
     if (!blocks.length) {
       return { content: [{ type: "text", text: `No commentary for those ayat of Surah ${args.number}.` }] };
     }
     let out = "";
+    if (args.from_ayah !== undefined || args.to_ayah !== undefined) {
+      const entries = blocks.filter((b) => b.kind === "translation" && b.ref_ayah).map((b) => `${args.number}:${b.ref_ayah}`);
+      out += `[Corpus entries in this passage: ${entries.join(", ") || "none"}. Ayat without their own entry have no separate commentary.]\n`;
+    }
     for (const b of blocks) {
       const line = formatBlock(b.kind, b.text, b.kind === "translation" && b.ref_ayah ? `${args.number}:${b.ref_ayah}` : undefined);
       if (out.length + line.length > MAX_OUTPUT_CHARS) {
@@ -163,7 +170,7 @@ const renderResultsTool = defineTool({
           type: "text",
           text:
             `Rendered ${rendered.length} ayat in the reader: ${rendered.join(", ")}.` +
-            (missing.length ? ` Not rendered (no commentary row): ${missing.join(", ")}.` : ""),
+            (missing.length ? ` Not rendered, because the corpus has no entry for them: ${missing.join(", ")}.` : ""),
         },
       ],
     };
@@ -218,11 +225,15 @@ function dedupeHits(hits: Hit[]): (Hit & { refs?: string })[] {
 }
 
 /** Blocks of one ayah range: from the unit that holds from_ayah up to the unit after to_ayah. */
-function passageBlocks<T extends { kind: string; ref_ayah: number | null }>(blocks: T[], from?: number, to?: number): T[] {
+function passageBlocks<T extends { kind: string; ref_ayah: number | null; ref_surah: number | null }>(
+  blocks: T[], surah: number, from?: number, to?: number,
+): T[] {
   if (from === undefined && to === undefined) return blocks;
   const lo = from ?? 1;
   const hi = to ?? Number.MAX_SAFE_INTEGER;
-  const units = blocks.map((b, i) => ({ i, ayah: b.kind === "translation" ? b.ref_ayah : null })).filter((u) => u.ayah !== null);
+  // Units of this surah only: a translation quoted from another surah is not a boundary.
+  const ownUnit = (b: T) => b.kind === "translation" && b.ref_ayah !== null && (b.ref_surah === null || b.ref_surah === surah);
+  const units = blocks.map((b, i) => ({ i, ayah: ownUnit(b) ? b.ref_ayah : null })).filter((u) => u.ayah !== null);
   const startUnit = [...units].reverse().find((u) => u.ayah! <= lo) ?? units.find((u) => u.ayah! >= lo);
   if (!startUnit) return [];
   const endUnit = units.find((u) => u.ayah! > hi && u.i > startUnit.i);

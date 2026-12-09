@@ -250,6 +250,8 @@ export default function Workspace() {
               }
             } else if (event === "delta") {
               patchLast((msg) => ({ ...msg, text: msg.text + data.text, tool: undefined }));
+            } else if (event === "final") {
+              if (data.text) patchLast((msg) => ({ ...msg, text: data.text, tool: undefined }));
             } else if (event === "done") {
               patchLast((msg) => ({ ...msg, streaming: false }));
             } else if (event === "error") {

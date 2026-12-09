@@ -99,6 +99,9 @@ async function handleAsk(
     send("error", { message: settled.reason ?? "The agent could not answer." });
   }
   for (let waited = 0; !runEnded && waited < 3000; waited += 50) await sleep(50);
+  // Streamed deltas are best effort (the watch can drop a coalesced change);
+  // the final text comes from the committed messages and replaces them.
+  send("final", { text: text.finalText() });
   send("done", {});
   res.end();
 }
@@ -160,6 +163,7 @@ class TextRelay {
   private blocks = new Map<number, string>();
   private sent = "";
   private anyText = false;
+  private finished: string[] = [];
 
   constructor(private send: (event: string, data: unknown) => void) {}
 
@@ -184,8 +188,15 @@ class TextRelay {
     if (message?.role === "assistant" && Array.isArray(message.content)) {
       this.setAll(message.content);
       this.sync();
+      const text = this.joined();
+      if (text) this.finished.push(text);
     }
     this.startMessage();
+  }
+
+  /** The turn's complete answer, from committed messages only. */
+  finalText(): string {
+    return this.finished.join("\n\n");
   }
 
   /** An overflow snapshot carries the in-flight message in full. */
@@ -203,8 +214,12 @@ class TextRelay {
     });
   }
 
+  private joined(): string {
+    return [...this.blocks.entries()].sort(([a], [b]) => a - b).map(([, t]) => t).join("");
+  }
+
   private sync() {
-    const full = [...this.blocks.entries()].sort(([a], [b]) => a - b).map(([, t]) => t).join("");
+    const full = this.joined();
     if (full.length <= this.sent.length || !full.startsWith(this.sent)) return;
     if (!this.sent && this.anyText) this.send("delta", { text: "\n\n" });
     this.send("delta", { text: full.slice(this.sent.length) });
