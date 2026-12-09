@@ -7,14 +7,14 @@ import { query } from "../../app/src/lib/db";
  */
 export async function guardQuotes(text: string): Promise<string> {
   const corpus = await corpusText();
-  return text.replace(QUOTE, (match, lead: string, open: string, inner: string, close: string) => {
-    const segments = inner
-      .split(/\.\.\.|…/)
-      .map((s) => normalise(s).replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, ""))
-      .filter((s) => s.length >= 12);
-    if (!segments.length || segments.every((s) => corpus.includes(s))) return match;
-    return `${lead}${inner}`;
-  });
+  return text.replace(QUOTE, (match, lead: string, _open: string, inner: string) =>
+    isVerbatim(inner, corpus) ? match : `${lead}${inner}`);
+}
+
+/** Quoted spans of a draft that are not verbatim corpus text. */
+export async function findBadQuotes(text: string): Promise<string[]> {
+  const corpus = await corpusText();
+  return [...text.matchAll(QUOTE)].map((m) => m[3]).filter((inner) => !isVerbatim(inner, corpus));
 }
 
 /**
@@ -36,6 +36,14 @@ export function dropReaderClaims(text: string): string {
 }
 
 // Helpers
+
+function isVerbatim(inner: string, corpus: string): boolean {
+  const segments = inner
+    .split(/\.\.\.|…/)
+    .map((s) => normalise(s).replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, ""))
+    .filter((s) => s.length >= 12);
+  return !segments.length || segments.every((s) => corpus.includes(s));
+}
 
 const READER = /\breader\b|القارئ/i;
 const SHOWN = /\b(open|opened|put|placed|added|show|showing|shown|render|rendered|loaded|pulled|laid out|is now|are now|in front of you)\b|عرض|وضع|فتح/i;

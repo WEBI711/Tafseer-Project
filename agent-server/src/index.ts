@@ -201,9 +201,15 @@ class TextRelay {
     this.startMessage();
   }
 
-  /** The turn's complete answer, from committed messages only. */
+  /**
+   * The turn's complete answer, from committed messages only. A short closing
+   * message about the reader after a full answer repeats that answer's own
+   * closing, so it is left out.
+   */
   finalText(): string {
-    return this.finished.join("\n\n");
+    const last = this.finished[this.finished.length - 1] ?? "";
+    const closingOnly = this.finished.length > 1 && last.length < 400 && /\breader\b|القارئ/i.test(last);
+    return (closingOnly ? this.finished.slice(0, -1) : this.finished).join("\n\n");
   }
 
   /** An overflow snapshot carries the in-flight message in full. */

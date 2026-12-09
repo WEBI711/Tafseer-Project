@@ -5,8 +5,12 @@ import {
   defineTool,
   section,
   type Extension,
+  type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord";
+import { query } from "../../app/src/lib/db";
 import { buildDoc, retrieve, surahOverview, surahView } from "../../app/src/lib/search";
+import { findBadQuotes } from "./quotes";
 import type { Hit, ResponseDoc } from "../../app/src/lib/search";
 
 /** The rendered document of this conversation, committed by render_results. */
@@ -17,6 +21,16 @@ export const RenderedDoc = defineDoc<{ doc: ResponseDoc | null }>({
   history: "latest",
   fork: "initial",
   initial: () => ({ doc: null }),
+});
+
+/** Every ayah ref the read tools returned in this conversation: what an answer may cite. */
+const Evidence = defineDoc<{ refs: string[] }>({
+  kind: "app.evidence",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ refs: [] }),
 });
 
 const SYSTEM_PROMPT = () => `You are the study companion of a Quran tafseer app. You know one tafseer corpus: an English
@@ -44,6 +58,8 @@ How to work:
   passage whose surah and ayat you know, instead of searching again and again.
 - Do not narrate tool use. Write nothing before a tool call; the user already sees a progress line.
   Do all your tool calls first, then write the answer once.
+- Before an answer that quotes or cites the corpus, call check_answer with your full draft. Fix every
+  problem it lists, then write the final answer. Do not mention the check to the user.
 
 How to answer:
 - Answer in the user's language. The corpus is in English: for a user who writes in another language,
@@ -80,7 +96,7 @@ const searchCorpusTool = defineTool({
     limit: Type.Optional(Type.Number({ description: "Max passages, default 12, max 30" })),
   }),
   replay: "safe",
-  execute: async (args, api) => {
+  execute: async (args, api, context) => {
     const limit = Math.min(Math.max(args.limit ?? 12, 1), 30);
     const hits = await retrieve(args.query, { surah: args.surah, juz: args.juz }, limit);
     if (!hits.length) {
@@ -94,6 +110,7 @@ const searchCorpusTool = defineTool({
       if (out.length + block.length > MAX_OUTPUT_CHARS) break;
       out += block;
     }
+    await remember(api, context, out);
     return { content: [{ type: "text", text: out.trim() }] };
   },
 });
@@ -109,7 +126,7 @@ const getSurahTool = defineTool({
     to_ayah: Type.Optional(Type.Number({ description: "Last ayah to read" })),
   }),
   replay: "safe",
-  execute: async (args) => {
+  execute: async (args, api, context) => {
     const view = await surahView(args.number);
     if (!view) {
       return { content: [{ type: "text", text: `Surah ${args.number} is not in the corpus.` }] };
@@ -128,10 +145,12 @@ const getSurahTool = defineTool({
       if (out.length + line.length > MAX_OUTPUT_CHARS) {
         const at = b.ref_ayah ?? lastAyah(out);
         out += `\n[truncated${at ? ` near ayah ${at}: call get_surah with from_ayah=${at} to continue` : ""}]`;
+        await remember(api, context, out);
         return { content: [{ type: "text", text: out }] };
       }
       out += line;
     }
+    await remember(api, context, out);
     return { content: [{ type: "text", text: out.trim() }] };
   },
 });
@@ -144,7 +163,7 @@ const surahOverviewTool = defineTool({
     "where a story or theme sits before reading it, and to point the user to related passages.",
   parameters: Type.Object({ number: Type.Number({ description: "Surah number, 1-114" }) }),
   replay: "safe",
-  execute: async (args) => {
+  execute: async (args, api, context) => {
     const o = await surahOverview(args.number);
     if (!o) return { content: [{ type: "text", text: `Surah ${args.number} is not in the corpus.` }] };
     let out = `Surah ${o.number} · ${o.name_en}\n\n<introduction>\n`;
@@ -160,7 +179,31 @@ const surahOverviewTool = defineTool({
       for (const item of t.items) out += `- ${clip(item, 300)}\n`;
     }
     out += "</key_takeaways>";
+    await remember(api, context, out);
     return { content: [{ type: "text", text: clip(out, MAX_OUTPUT_CHARS) }] };
+  },
+});
+
+const checkAnswerTool = defineTool({
+  name: "check_answer",
+  description:
+    "Check a draft answer before you send it. Lists quotes that are not verbatim corpus text and citations " +
+    "that no tool returned in this conversation or that have no corpus entry. Fix every problem, then answer.",
+  parameters: Type.Object({ draft: Type.String({ description: "Your full draft answer" }) }),
+  replay: "safe",
+  execute: async (args, api, context) => {
+    const seen = new Set(await api.commit(async (tx) => [...(await tx.doc(Evidence, api.conversationId)).refs], context));
+    const problems: string[] = [];
+    for (const q of await findBadQuotes(args.draft)) {
+      problems.push(`Not verbatim: "${clip(q, 120)}". Copy the exact words from tool output, or remove the quote marks.`);
+    }
+    const cited = [...new Set([...args.draft.matchAll(/(?<![\d:])(\d{1,3}):(\d{1,3})(?![\d:])/g)].map((m) => `${Number(m[1])}:${Number(m[2])}`))];
+    const inCorpus = await existingRefs(cited);
+    for (const ref of cited) {
+      if (!inCorpus.has(ref)) problems.push(`${ref} has no entry in the corpus. Do not attribute commentary to it.`);
+      else if (!seen.has(ref)) problems.push(`${ref} was not in any tool output. Read it first, or cite the ayah the point came from.`);
+    }
+    return { content: [{ type: "text", text: problems.length ? problems.map((p) => `- ${p}`).join("\n") : "No problems found." }] };
   },
 });
 
@@ -211,7 +254,7 @@ const renderResultsTool = defineTool({
 export const Tafseer: Extension = defineExtension({
   name: "tafseer",
   sections: [section("tafseer", SYSTEM_PROMPT, { tag: false })],
-  tools: [searchCorpusTool, surahOverviewTool, getSurahTool, renderResultsTool],
+  tools: [searchCorpusTool, surahOverviewTool, getSurahTool, renderResultsTool, checkAnswerTool],
 });
 
 
@@ -276,4 +319,31 @@ function passageBlocks<T extends { kind: string; ref_ayah: number | null; ref_su
 function lastAyah(out: string): number | null {
   const all = [...out.matchAll(/ref="\d+:(\d+)"/g)];
   return all.length ? Number(all[all.length - 1][1]) : null;
+}
+
+/** Adds the ayah refs in a tool's output to the conversation's evidence. */
+async function remember(api: ToolExecutionApi, context: Context, out: string) {
+  const refs = new Set<string>();
+  for (const m of out.matchAll(/(?<![\d:])(\d{1,3})\s*:\s*(\d{1,3})(?:\s*-\s*(\d{1,3}))?(?![\d:])/g)) {
+    const surah = Number(m[1]);
+    const from = Number(m[2]);
+    const to = Math.min(Number(m[3] ?? from), from + 40);
+    for (let a = from; a <= to; a++) refs.add(`${surah}:${a}`);
+  }
+  if (!refs.size) return;
+  await api.commit(async (tx) => {
+    const doc = await tx.doc(Evidence, api.conversationId);
+    doc.refs = [...new Set([...doc.refs, ...refs])];
+  }, context);
+}
+
+/** Which of the refs have an ayah row in the search layer. */
+async function existingRefs(refs: string[]): Promise<Set<string>> {
+  if (!refs.length) return new Set();
+  const rows = await query<{ ref: string }>(
+    `SELECT s.number || ':' || a.number AS ref FROM ayah a JOIN surah s ON s.id = a.surah_id
+     WHERE s.number || ':' || a.number = ANY($1)`,
+    [refs],
+  );
+  return new Set(rows.map((r) => r.ref));
 }
