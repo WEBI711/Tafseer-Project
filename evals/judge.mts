@@ -2,7 +2,9 @@
 import { JUDGE_MODEL, llm, mean, type AgentReply, type ChatMessage, type CiteCheck, type QuoteCheck } from "./lib.mts";
 
 export type Scenario = { id: string; persona: string; goal: string; opening: string };
-export type TurnResult = AgentReply & { user: string; fullAnswer: string; toolText: string; quotes: QuoteCheck; cites: CiteCheck; streamLoss: number };
+export type TurnResult = AgentReply & {
+  user: string; fullAnswer: string; toolText: string; quotes: QuoteCheck; transcriptQuotes?: QuoteCheck; cites: CiteCheck; streamLoss: number;
+};
 export type Judgement = { accuracy: number; helpfulness: number; ease: number; goal_met: string; issues: string[]; suggestion: string };
 export type ScenarioResult = { scenario: Scenario; turns: TurnResult[]; judgement: Judgement };
 

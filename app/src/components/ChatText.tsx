@@ -3,6 +3,7 @@ import { Fragment, type ReactNode } from "react";
 type Props = {
   text: string;
   onCite: (ref: string) => void;
+  onAsk?: (question: string) => void;
 };
 
 /**
@@ -10,10 +11,11 @@ type Props = {
  * *italic*, with (surah:ayah) citations as links. A deliberately small subset
  * of Markdown — the agent writes nothing else, and no HTML is ever rendered.
  */
-export default function ChatText({ text, onCite }: Props) {
+export default function ChatText({ text, onCite, onAsk }: Props) {
+  const { body, next } = splitNext(text);
   return (
     <>
-      {paragraphs(text).map((block, i) =>
+      {paragraphs(body).map((block, i) =>
         block.kind === "list" ? (
           block.ordered ? (
             <ol key={i}>{block.items.map((item, j) => <li key={j}>{inline(item, onCite)}</li>)}</ol>
@@ -24,11 +26,30 @@ export default function ChatText({ text, onCite }: Props) {
           <p key={i}>{inline(block.text, onCite)}</p>
         ),
       )}
+      {next.length > 0 && onAsk && (
+        <div className="suggest">
+          {next.map((q) => (
+            <button key={q} onClick={() => onAsk(q)}>
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
     </>
   );
 }
 
 // Helpers
+
+const NEXT = /\n*\s*\**You could ask next:?\**\s*(.+)\s*$/i;
+
+/** The agent's closing "You could ask next: a | b" line becomes question chips. */
+function splitNext(text: string): { body: string; next: string[] } {
+  const m = NEXT.exec(text);
+  if (!m) return { body: text, next: [] };
+  const next = m[1].split("|").map((q) => q.replace(/^[\s"“*]+|[\s"”*]+$/g, "")).filter(Boolean).slice(0, 3);
+  return { body: text.slice(0, m.index), next };
+}
 
 type Block = { kind: "p"; text: string } | { kind: "list"; ordered: boolean; items: string[] };
 

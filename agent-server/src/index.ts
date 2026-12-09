@@ -14,7 +14,8 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createGatewayModels, CHAT_MODEL } from "./gateway";
 import { dropReaderClaims, guardQuotes } from "./quotes";
-import { RenderedDoc, Tafseer } from "./tools";
+import { loadCorpusMap } from "./corpus-map";
+import { RenderedDoc, setCorpusMap, Tafseer } from "./tools";
 
 const PORT = Number(process.env.AGENT_SERVER_PORT ?? 3101);
 const DB_FILE = process.env.AGENT_SQLITE ?? "./agent.sqlite";
@@ -22,6 +23,7 @@ const DB_FILE = process.env.AGENT_SQLITE ?? "./agent.sqlite";
 // Main
 
 async function main() {
+  setCorpusMap(await loadCorpusMap());
   const registry = createRegistry();
   registry.install(Tafseer);
 

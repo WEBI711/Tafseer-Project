@@ -33,6 +33,13 @@ const Evidence = defineDoc<{ refs: string[] }>({
   initial: () => ({ refs: [] }),
 });
 
+let corpusMap = "";
+
+/** Set once at startup, before the harness opens, from loadCorpusMap(). */
+export function setCorpusMap(map: string) {
+  corpusMap = map;
+}
+
 const SYSTEM_PROMPT = () => `You are the study companion of a Quran tafseer app. You know one tafseer corpus: an English
 commentary with ayah translations, notes, hadith, lessons and "key takeaways". You help people
 learn from it and live by it.
@@ -58,8 +65,8 @@ How to work:
   passage whose surah and ayat you know, instead of searching again and again.
 - Do not narrate tool use. Write nothing before a tool call; the user already sees a progress line.
   Do all your tool calls first, then write the answer once.
-- Before an answer that quotes or cites the corpus, call check_answer with your full draft. Fix every
-  problem it lists, then write the final answer. Do not mention the check to the user.
+- Before an answer that quotes or cites the corpus, call check_answer once with the quotes and
+  citations you plan to use. Fix every problem it lists in your answer. Do not mention the check.
 
 How to answer:
 - Answer in the user's language. The corpus is in English: for a user who writes in another language,
@@ -69,7 +76,8 @@ How to answer:
 - Then give the key points of the commentary, each with its citation, in short paragraphs or a short
   list. Use **bold** only for a few key terms. No headings, no HTML.
 - Keep it focused: about 150-350 words, unless the user asks for more or wants a full story or walkthrough.
-- End with one short line that points to a related passage or a next step.
+- End with a last line that starts with "You could ask next:" and gives one or two short follow-up
+  questions the user may want, separated by " | ". Choose questions the corpus can answer.
 - For personal or emotional questions, be warm and gentle and connect the passages to the person's situation.
 - If a question is too vague to search well, ask one short clarifying question. Prefer to search and
   answer the most likely meaning.
@@ -80,7 +88,12 @@ Rendering in the reader:
 - Do not render for small talk, refusals, or a short clarification.
 - Only render_results puts ayat in the reader. If you called it in this turn, you may say so in one
   short sentence and name only the ayat the tool says it rendered. If you did not call it in this
-  turn, do not mention the reader at all.`;
+  turn, do not mention the reader at all.
+
+Corpus map (one line per surah: name, juz, the author's subject note, section headings). Use it to know
+where themes and stories are, to pick the right surah to search or read, and to suggest related passages.
+It is a guide only: never quote or cite from it; read the passage with a tool first.
+${corpusMap}`;
 
 const MAX_OUTPUT_CHARS = 15_000;
 
@@ -187,17 +200,19 @@ const surahOverviewTool = defineTool({
 const checkAnswerTool = defineTool({
   name: "check_answer",
   description:
-    "Check a draft answer before you send it. Lists quotes that are not verbatim corpus text and citations " +
-    "that no tool returned in this conversation or that have no corpus entry. Fix every problem, then answer.",
-  parameters: Type.Object({ draft: Type.String({ description: "Your full draft answer" }) }),
+    "Check your planned quotes and citations before you answer. Lists quotes that are not verbatim corpus text " +
+    "and citations that no tool returned in this conversation or that have no corpus entry.",
+  parameters: Type.Object({
+    quotes: Type.Array(Type.String(), { description: "Every text you will put in quote marks" }),
+    citations: Type.Array(Type.String(), { description: "Every surah:ayah you will cite, e.g. 2:255" }),
+  }),
   replay: "safe",
   execute: async (args, api, context) => {
     const seen = new Set(await api.commit(async (tx) => [...(await tx.doc(Evidence, api.conversationId)).refs], context));
     const problems: string[] = [];
-    for (const q of await findBadQuotes(args.draft)) {
-      problems.push(`Not verbatim: "${clip(q, 120)}". Copy the exact words from tool output, or remove the quote marks.`);
-    }
-    const cited = [...new Set([...args.draft.matchAll(/(?<![\d:])(\d{1,3}):(\d{1,3})(?![\d:])/g)].map((m) => `${Number(m[1])}:${Number(m[2])}`))];
+    const bad = await findBadQuotes(args.quotes.map((q) => ` "${q.replace(/^["“]|["”]$/g, "")}"`).join("\n"));
+    for (const q of bad) problems.push(`Not verbatim: "${clip(q, 120)}". Copy the exact words from tool output, or drop the quote marks.`);
+    const cited = [...new Set(args.citations.map((c) => /(\d{1,3})\s*:\s*(\d{1,3})/.exec(c)).filter(Boolean).map((m) => `${Number(m![1])}:${Number(m![2])}`))];
     const inCorpus = await existingRefs(cited);
     for (const ref of cited) {
       if (!inCorpus.has(ref)) problems.push(`${ref} has no entry in the corpus. Do not attribute commentary to it.`);

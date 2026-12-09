@@ -39,8 +39,10 @@ async function runScenario(s: Scenario) {
     turns.push({
       ...reply, user,
       fullAnswer: t.answer, toolText: t.toolText,
-      quotes: await checkQuotes(t.answer),
-      cites: checkCitations(t.answer, transcript.map((x) => x.toolText).join("\n")),
+      // Checks run on what the user saw; transcriptQuotes tracks the model before the server guards.
+      quotes: await checkQuotes(reply.answer),
+      transcriptQuotes: await checkQuotes(t.answer),
+      cites: checkCitations(reply.answer, transcript.map((x) => x.toolText).join("\n")),
       streamLoss: Math.max(0, t.answer.replace(/\s/g, "").length - reply.answer.replace(/\s/g, "").length),
     });
     if (i === MAX_TURNS - 1) break;

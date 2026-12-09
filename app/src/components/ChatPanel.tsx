@@ -158,7 +158,7 @@ export default function ChatPanel({
                     Refining the document in the reader
                   </div>
                 )}
-                {m.text && <ChatText text={m.text} onCite={onCite} />}
+                {m.text && <ChatText text={m.text} onCite={onCite} onAsk={m.streaming || busy ? undefined : onAsk} />}
                 {m.streaming && <p className="empty">{m.tool ?? "Thinking…"}</p>}
                 {!m.streaming &&
                   (m.cites ?? []).slice(0, 3).map((c, ci) => (
