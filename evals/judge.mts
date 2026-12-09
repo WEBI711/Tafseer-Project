@@ -1,5 +1,5 @@
 // The LLM judge and the run summary, shared by the conversation eval and rejudge.
-import { JUDGE_MODEL, llm, mean, type AgentReply, type CiteCheck, type QuoteCheck } from "./lib.mts";
+import { JUDGE_MODEL, llm, mean, type AgentReply, type ChatMessage, type CiteCheck, type QuoteCheck } from "./lib.mts";
 
 export type Scenario = { id: string; persona: string; goal: string; opening: string };
 export type TurnResult = AgentReply & { user: string; fullAnswer: string; toolText: string; quotes: QuoteCheck; cites: CiteCheck; streamLoss: number };
@@ -19,14 +19,22 @@ export async function judge(s: Scenario, turns: TurnResult[], model = JUDGE_MODE
       `; ${Math.round(t.ms / 1000)} s`,
     `TOOL OUTPUT THE ASSISTANT SAW (truncated):\n${t.toolText.slice(0, 7000)}`,
   ].join("\n")).join("\n\n");
+  const messages: ChatMessage[] = [
+    { role: "system", content: judgeSystem() },
+    { role: "user", content: `PERSONA: ${s.persona}\nGOAL: ${s.goal}\n\n${transcript}` },
+  ];
   let raw = "";
   for (let attempt = 1; attempt <= 3; attempt++) {
-    raw = await llm(model, [
-      { role: "system", content: judgeSystem() },
-      { role: "user", content: `PERSONA: ${s.persona}\nGOAL: ${s.goal}\n\n${transcript}` },
-    ], 2500);
+    raw = await llm(model, messages, 2500);
+    // A retry shows the judge its own reply, so it does not repeat the same gap.
+    messages.push(
+      { role: "assistant", content: raw },
+      { role: "user", content: 'Reply again with JSON only, with all fields: "accuracy", "helpfulness", "ease" (numbers 1-10), "goal_met", "issues", "suggestion".' },
+    );
     try {
-      return JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+      const j = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+      if ([j.accuracy, j.helpfulness, j.ease].every((x) => typeof x === "number")) return j;
+      throw new Error("missing score");
     } catch {
       process.stderr.write(`${s.id}: judge reply was not JSON (attempt ${attempt}): ${raw.slice(0, 200)}\n`);
     }
@@ -55,6 +63,7 @@ export function summarise(results: ScenarioResult[]) {
     invalid_citations: turns.reduce((a, t) => a + t.cites.invalid.length, 0),
     unsupported_citations: turns.reduce((a, t) => a + t.cites.unsupported.length, 0),
     stream_loss_turns: turns.filter((t) => t.streamLoss > 0).length,
+    false_reader_claims: turns.filter((t) => !t.docs.length && READER_CLAIM.test(t.fullAnswer)).length,
     errors: turns.filter((t) => t.error).length,
     mean_turn_s: round(mean(turns.map((t) => t.ms)) / 1000),
     p90_turn_s: round(([...turns.map((t) => t.ms)].sort((a, b) => a - b)[Math.floor(turns.length * 0.9)] ?? 0) / 1000),
@@ -64,6 +73,8 @@ export function summarise(results: ScenarioResult[]) {
 }
 
 // Helpers
+
+const READER_CLAIM = /(in|into|to) (the|your) reader|reader (pane|panel)|I.ve (opened|put|placed)/i;
 
 function judgeSystem(): string {
   return `You evaluate an AI study companion inside a Quran tafseer app.

@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createGatewayModels, CHAT_MODEL } from "./gateway";
-import { guardQuotes } from "./quotes";
+import { dropReaderClaims, guardQuotes } from "./quotes";
 import { RenderedDoc, Tafseer } from "./tools";
 
 const PORT = Number(process.env.AGENT_SERVER_PORT ?? 3101);
@@ -83,12 +83,13 @@ async function handleAsk(
   res.on("close", () => void stream.stop());
 
   const text = new TextRelay(send);
+  const rendered = { value: false };
   let runEnded = false;
   stream.start(async (events) => {
     for (const event of events) {
       if (process.env.AGENT_DEBUG_EVENTS) appendFileSync(process.env.AGENT_DEBUG_EVENTS, JSON.stringify(event) + "\n");
       if (event.type === "run_end") runEnded = true;
-      await mapEvent(event, harness, conversation.id, send, text, ctx);
+      await mapEvent(event, harness, conversation.id, send, text, rendered, ctx);
     }
   });
   const submission = await conversation.submit({ type: "input", content: query }, ctx);
@@ -102,7 +103,8 @@ async function handleAsk(
   for (let waited = 0; !runEnded && waited < 3000; waited += 50) await sleep(50);
   // Streamed deltas are best effort (the watch can drop a coalesced change);
   // the final text comes from the committed messages and replaces them.
-  send("final", { text: await guardQuotes(text.finalText()) });
+  const answer = rendered.value ? text.finalText() : dropReaderClaims(text.finalText());
+  send("final", { text: await guardQuotes(answer) });
   send("done", {});
   res.end();
 }
@@ -122,6 +124,7 @@ async function mapEvent(
   conversationId: ConversationId,
   send: (event: string, data: unknown) => void,
   text: TextRelay,
+  rendered: { value: boolean },
   ctx: Context,
 ): Promise<void> {
   switch (event.type) {
@@ -144,7 +147,10 @@ async function mapEvent(
       if (event.toolName === "render_results") {
         const state = await harness.documentState(RenderedDoc, conversationId, ctx);
         const doc = state?.value?.doc ?? null;
-        if (doc) send("doc", { doc, refine: false });
+        if (doc) {
+          rendered.value = true;
+          send("doc", { doc, refine: false });
+        }
       }
       return;
     case "task_failed":

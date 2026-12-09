@@ -17,7 +17,28 @@ export async function guardQuotes(text: string): Promise<string> {
   });
 }
 
+/**
+ * Drops sentences that tell the user something was put in the reader, for a
+ * turn in which nothing was rendered: the agent sometimes promises a render it
+ * never made.
+ */
+export function dropReaderClaims(text: string): string {
+  return text
+    .split(/\n{2,}/)
+    .map((para) =>
+      para
+        .split(/(?<=[.!?])\s+/)
+        .filter((sentence) => !(READER.test(sentence) && SHOWN.test(sentence)))
+        .join(" "),
+    )
+    .filter((para) => para.trim())
+    .join("\n\n");
+}
+
 // Helpers
+
+const READER = /\breader\b|القارئ/i;
+const SHOWN = /\b(open|opened|put|placed|added|show|showing|shown|render|rendered|loaded|pulled|laid out|is now|are now|in front of you)\b|عرض|وضع|فتح/i;
 
 /** A quoted span of 20+ characters: straight, curly or guillemet quotes. */
 const QUOTE = /(^|[\s(\[—–:*])(["“«])([^"“”«»\n]{20,600}?)(["”»])(?=[\s.,;:!?)\]—–*]|$)/g;

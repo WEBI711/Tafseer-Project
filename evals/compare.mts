@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mean } from "./lib.mts";
 import type { ScenarioResult } from "./judge.mts";
 
+const READER_CLAIM = /(in|into|to) (the|your) reader|reader (pane|panel)|I.ve (opened|put|placed)/i;
 const args = process.argv.slice(2);
 const tag = args[0]?.includes("/") ? "" : args.shift() ?? "";
 const runs = args.map((dir) => ({ dir, results: load(dir) }));
@@ -14,7 +15,7 @@ const common = runs
   .reduce((a, b) => new Set([...a].filter((id) => b.has(id))));
 
 console.log(`judge: ${tag || "default"} · common scenarios: ${common.size}`);
-console.log("run | overall | acc | help | ease | goal yes | quotes ok | unsup cites | lost text | mean s | p90 s | tools | hit@12 | mrr | doc prec");
+console.log("run | overall | acc | help | ease | goal yes | quotes ok | unsup cites | lost text | false reader | mean s | p90 s | tools | hit@12 | mrr | doc prec");
 for (const r of runs) {
   const rs = r.results.filter((x) => common.has(x.scenario.id));
   const j = rs.map((x) => x.judgement);
@@ -31,7 +32,8 @@ for (const r of runs) {
     `${j.filter((x) => x.goal_met === "yes").length}/${j.length}`,
     quotes[1] ? fmt(quotes[0] / quotes[1]) : "-",
     turns.reduce((a, t) => a + t.cites.unsupported.length, 0),
-    turns.filter((t) => t.streamLoss > 0).length,
+    turns.filter(lostText).length,
+    turns.filter((t) => !t.docs.length && READER_CLAIM.test(t.fullAnswer)).length,
     fmt(mean(ms) / 1000, 1),
     fmt((ms[Math.floor(ms.length * 0.9)] ?? 0) / 1000, 1),
     fmt(mean(turns.map((t) => t.tools.length)), 1),
@@ -47,6 +49,12 @@ process.exit(0);
 function load(dir: string): ScenarioResult[] {
   const file = tag ? `${dir}/conversations-${tag}.json` : `${dir}/conversations.json`;
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+}
+
+/** Text the user never got: only possible when no final event replaced the stream. */
+function lostText(t: ScenarioResult["turns"][number]): boolean {
+  if (t.streamed === undefined) return t.streamLoss > 0;
+  return t.answer === t.streamed && t.streamLoss > 0;
 }
 
 function fmt(x: number, digits = 2): string {
