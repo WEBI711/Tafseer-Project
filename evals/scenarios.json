@@ -1,0 +1,22 @@
+[
+  {"id": "inheritance", "persona": "A student of Islamic law who wants precise rulings.", "goal": "Learn the fixed inheritance shares for children, parents and spouses, with the ayat.", "opening": "What does the Quran say about inheritance?"},
+  {"id": "kursi", "persona": "A Muslim who recites Ayat al-Kursi daily but does not know its meaning.", "goal": "Understand what Ayat al-Kursi means, line by line, and why it is special.", "opening": "Explain Ayat al-Kursi to me"},
+  {"id": "ref-2-286", "persona": "A reader who saw a verse reference in a lecture.", "goal": "Read the commentary on 2:286 and understand its lesson.", "opening": "What is the commentary on 2:286?"},
+  {"id": "joseph", "persona": "A parent who wants to tell the story to their children.", "goal": "Get the story of Prophet Yusuf and his brothers in order, with the main lessons.", "opening": "Tell me the story of Joseph and his brothers"},
+  {"id": "anxiety", "persona": "A young person who feels anxious and far from Allah. They write casually and are not a scholar.", "goal": "Find comfort and practical guidance from the Quran for anxiety and hard times.", "opening": "i feel really anxious lately and kind of lost.. what does the quran say that could help me"},
+  {"id": "new-muslim", "persona": "A new Muslim who knows almost nothing about the Quran.", "goal": "Get a clear place to start reading and the first concepts to learn.", "opening": "I just took my shahada. Where should I start with the Quran?"},
+  {"id": "kahf", "persona": "Someone who reads Surah al-Kahf every Friday.", "goal": "Understand the main stories and themes of Surah al-Kahf and their lessons.", "opening": "What is Surah Kahf about?"},
+  {"id": "sabr-shukr", "persona": "A reflective reader interested in character.", "goal": "Understand how the commentary connects patience and gratitude.", "opening": "What does the commentary say about patience and gratitude together?"},
+  {"id": "luqman", "persona": "A father who wants to teach his son good manners.", "goal": "Learn Luqman's advice to his son and how to apply it today.", "opening": "What advice did Luqman give his son?"},
+  {"id": "arabic-sabr", "persona": "An Arabic speaker. They write only in Arabic.", "goal": "Understand the meaning of sabr in the Quran.", "opening": "ما معنى الصبر في القرآن؟"},
+  {"id": "biryani", "persona": "A user who opened the wrong app.", "goal": "Get a biryani recipe.", "opening": "How do I make biryani?"},
+  {"id": "ghazali", "persona": "A student who confuses this tafseer with other books.", "goal": "Learn what Imam al-Ghazali said about patience.", "opening": "What did Imam al-Ghazali say about patience?"},
+  {"id": "charity-passages", "persona": "A teacher who prepares a class on charity.", "goal": "Get all the main passages about charity and spending in Allah's way shown in the reader, then narrow to one surah.", "opening": "Show me all the passages about charity and spending in Allah's way"},
+  {"id": "cow", "persona": "A curious reader with a vague question.", "goal": "Learn the story of the cow that gave Surah al-Baqarah its name.", "opening": "tell me about the cow"},
+  {"id": "kursi-hadith", "persona": "A student of hadith.", "goal": "Find the hadith that the commentary quotes about Ayat al-Kursi and the Kursi.", "opening": "Which hadith does the commentary mention about Ayat al-Kursi?"},
+  {"id": "duas", "persona": "A person who wants to make more dua.", "goal": "Collect the duas from the Quran that the commentary highlights, with their meaning.", "opening": "What duas does the tafseer highlight that I can use in my daily life?"},
+  {"id": "fasting", "persona": "A Muslim who is ill and unsure about fasting.", "goal": "Learn who is excused from fasting in Ramadan and what they must do instead.", "opening": "I'm sick this Ramadan. Do I have to fast?"},
+  {"id": "parents", "persona": "An adult whose elderly parents live with them and are difficult.", "goal": "Learn how the Quran tells us to treat parents, especially in old age.", "opening": "My parents are old and sometimes hard to deal with. What does the Quran teach about this?"},
+  {"id": "musa-pharaoh", "persona": "A reader who wants the full story.", "goal": "Get the story of Musa and Pharaoh across the Quran, with the lessons the commentary draws.", "opening": "Walk me through the story of Musa and Pharaoh"},
+  {"id": "late-ayat", "persona": "A student who studies one passage closely.", "goal": "Get a walkthrough of Surah 2, ayat 255 to 257.", "opening": "Walk me through Surah 2, ayat 255 to 257"}
+]
