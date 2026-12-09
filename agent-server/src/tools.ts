@@ -6,7 +6,7 @@ import {
   section,
   type Extension,
 } from "@earendil-works/pi-durable";
-import { buildDoc, retrieve, surahView } from "../../app/src/lib/search";
+import { buildDoc, retrieve, surahOverview, surahView } from "../../app/src/lib/search";
 import type { Hit, ResponseDoc } from "../../app/src/lib/search";
 
 /** The rendered document of this conversation, committed by render_results. */
@@ -38,6 +38,8 @@ Grounding. These rules always win:
 
 How to work:
 - Search before you answer any question about the content. A named ayah or reference comes back first.
+- Use surah_overview for "what is this surah about", to find where a story or theme sits (its section
+  and ayah range), and to suggest related passages. It also has the author's key takeaways.
 - Use get_surah with from_ayah and to_ayah to read a passage in full. Do this for stories and for any
   passage whose surah and ayat you know, instead of searching again and again.
 - Do not narrate tool use. Write nothing before a tool call; the user already sees a progress line.
@@ -133,6 +135,34 @@ const getSurahTool = defineTool({
   },
 });
 
+const surahOverviewTool = defineTool({
+  name: "surah_overview",
+  description:
+    "The corpus's own map of a surah: its introduction (name, period of revelation, subject), every section " +
+    "heading with its ayah range, and the author's key takeaways. Use it to answer what a surah is about, to find " +
+    "where a story or theme sits before reading it, and to point the user to related passages.",
+  parameters: Type.Object({ number: Type.Number({ description: "Surah number, 1-114" }) }),
+  replay: "safe",
+  execute: async (args) => {
+    const o = await surahOverview(args.number);
+    if (!o) return { content: [{ type: "text", text: `Surah ${args.number} is not in the corpus.` }] };
+    let out = `Surah ${o.number} · ${o.name_en}\n\n<introduction>\n`;
+    for (const it of o.intro) out += `${it.label ? `${it.label}: ` : ""}${clip(it.text, 900)}\n`;
+    out += "</introduction>\n\n<sections>\n";
+    for (const s of o.sections) {
+      const range = s.from_ayah ? ` (${o.number}:${s.from_ayah}${s.to_ayah && s.to_ayah !== s.from_ayah ? `-${s.to_ayah}` : ""})` : "";
+      out += `- ${s.title}${range}\n`;
+    }
+    out += "</sections>\n\n<key_takeaways>\n";
+    for (const t of o.takeaways) {
+      out += `${t.title ?? "Takeaways"}\n`;
+      for (const item of t.items) out += `- ${clip(item, 300)}\n`;
+    }
+    out += "</key_takeaways>";
+    return { content: [{ type: "text", text: clip(out, MAX_OUTPUT_CHARS) }] };
+  },
+});
+
 const renderResultsTool = defineTool({
   name: "render_results",
   description:
@@ -180,7 +210,7 @@ const renderResultsTool = defineTool({
 export const Tafseer: Extension = defineExtension({
   name: "tafseer",
   sections: [section("tafseer", SYSTEM_PROMPT, { tag: false })],
-  tools: [searchCorpusTool, getSurahTool, renderResultsTool],
+  tools: [searchCorpusTool, surahOverviewTool, getSurahTool, renderResultsTool],
 });
 
 

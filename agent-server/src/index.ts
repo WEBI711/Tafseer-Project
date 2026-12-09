@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createGatewayModels, CHAT_MODEL } from "./gateway";
+import { guardQuotes } from "./quotes";
 import { RenderedDoc, Tafseer } from "./tools";
 
 const PORT = Number(process.env.AGENT_SERVER_PORT ?? 3101);
@@ -101,7 +102,7 @@ async function handleAsk(
   for (let waited = 0; !runEnded && waited < 3000; waited += 50) await sleep(50);
   // Streamed deltas are best effort (the watch can drop a coalesced change);
   // the final text comes from the committed messages and replaces them.
-  send("final", { text: text.finalText() });
+  send("final", { text: await guardQuotes(text.finalText()) });
   send("done", {});
   res.end();
 }

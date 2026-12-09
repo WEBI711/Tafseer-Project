@@ -421,3 +421,50 @@ export async function buildDoc(
   );
   return groupIntoDoc(ordered.map((r) => ({ ...r, score: 1 })), title, refs.length);
 }
+
+export type SurahOverview = {
+  number: number;
+  name_en: string;
+  intro: { label: string | null; text: string }[];
+  sections: { title: string; from_ayah: number | null; to_ayah: number | null }[];
+  takeaways: { title: string | null; items: string[] }[];
+};
+
+/**
+ * The corpus's own map of one surah: its introduction (name, period of
+ * revelation, subject), the section headings with their ayah ranges, and the
+ * author's key-takeaway recaps. All text verbatim.
+ */
+export async function surahOverview(number: number): Promise<SurahOverview | null> {
+  const parts = await query<{ id: number; name_en: string }>(
+    `SELECT p.id, p.name_en FROM part p JOIN juz j ON j.id = p.juz_id
+     WHERE p.surah_number = $1 ORDER BY j.number, p.ord`,
+    [number],
+  );
+  if (!parts.length) return null;
+  const ids = parts.map((p) => p.id);
+  const intro = await query<{ label: string | null; text: string | null; items: { text: string }[] }>(
+    `SELECT label, text, items FROM front_matter_unit WHERE part_id = ANY($1) ORDER BY part_id, ord`,
+    [ids],
+  );
+  const sections = await query<{ title: string; from_ayah: number | null; to_ayah: number | null }>(
+    `SELECT title, from_ayah, to_ayah FROM section
+     WHERE part_id = ANY($1) AND title IS NOT NULL AND title NOT LIKE 'SURAH %'
+     ORDER BY from_ayah NULLS FIRST, ord`,
+    [ids],
+  );
+  const recaps = await query<{ title: string | null; items: { text: string }[] }>(
+    `SELECT title, items FROM recap WHERE part_id = ANY($1) ORDER BY part_id, ord`,
+    [ids],
+  );
+  return {
+    number,
+    name_en: parts[0].name_en,
+    intro: intro.map((r) => ({
+      label: r.label,
+      text: tidy([r.text ?? "", ...(r.items ?? []).map((it) => it.text)].filter(Boolean).join("\n")),
+    })),
+    sections,
+    takeaways: recaps.map((r) => ({ title: r.title, items: (r.items ?? []).map((it) => tidy(it.text)) })),
+  };
+}

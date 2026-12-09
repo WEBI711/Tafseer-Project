@@ -30,6 +30,7 @@ function conversationId(): string | undefined {
 function toolLabel(name: string, args?: Record<string, unknown>): string {
   if (name === "search_corpus") return "Searching the corpus…";
   if (name === "get_surah") return `Reading Surah ${args?.number ?? ""}…`;
+  if (name === "surah_overview") return `Looking at the outline of Surah ${args?.number ?? ""}…`;
   if (name === "render_results") return "Rendering the passages…";
   return "Working…";
 }
