@@ -1,6 +1,7 @@
 import { query } from "./db";
 import { embed } from "./llm";
 import { tidy } from "./text";
+import { parseRefs, type AyahRange } from "./refs";
 import type {
   DocDocument,
   AyahBlock,
@@ -124,7 +125,8 @@ export async function surahView(number: number): Promise<SurahView | null> {
         for (const a of u.arabic_lines ?? []) push({ kind: "arabic", text: a, ref_surah: null, ref_ayah: null, section_id: null });
         const t = u.translation;
         if (t) {
-          const ayah = Number((t.ref.split(/[:\s]/)[1] ?? "").replace(/\D/g, "")) || null;
+          // "2:255", "2 : 204 , 205" or a bare "253" (same surah): the first ayah number.
+          const ayah = Number(/(?:\d+\s*:\s*)?(\d+)/.exec(t.ref)?.[1]) || null;
           push({ kind: "translation", text: t.text, ref_surah: t.ref_surah, ref_ayah: ayah, section_id: null });
         }
         for (const c of commByUnit.get(`${sec.id}:${u.ord}`) ?? []) {
@@ -160,6 +162,7 @@ function blockKind(kind: string): DocBlock["kind"] {
 
 type Hit = {
   content: string;
+  kind?: string;
   source_file: string | null;
   cjuz: number | null;
   ayah_number: number | null;
@@ -178,7 +181,7 @@ export async function retrieve(
 ): Promise<Hit[]> {
   const vec = `[${(await embed(text)).join(",")}]`;
   const rows = await query<Omit<Hit, "score"> & { vsim: number; krank: number }>(
-    `SELECT c.content, c.source_file, c.juz AS cjuz,
+    `SELECT c.content, c.kind, c.source_file, c.juz AS cjuz,
             a.number AS ayah_number, s.number AS surah_number, s.name_en,
             a.section_title,
             a.text_ar, a.translation,
@@ -195,11 +198,15 @@ export async function retrieve(
      LIMIT ${limit}`,
     [vec, text, filters.surah ?? null, filters.juz ?? null],
   );
-  return rows.map((r) => {
+  const ranked = rows.map((r) => {
     const vsim = Number(r.vsim ?? 0);
     const krank = Number(r.krank ?? 0);
     return { ...r, score: Math.round(Math.max(vsim, Math.min(krank * 3, 1)) * 100) / 100 };
   });
+  // Ayat the query names directly ("2:255", "Baqarah 286") go first.
+  const direct = await directHits(parseRefs(text, await surahNames()), filters);
+  const seen = new Set(direct.map((h) => h.content));
+  return [...direct, ...ranked.filter((h) => !seen.has(h.content))].slice(0, Math.max(limit, direct.length));
 }
 
 /**
@@ -221,12 +228,15 @@ export async function search(
   // renders nearly empty.
   const hits = rows.filter((r) => r.ayah_number !== null);
   const best = hits[0]?.score ?? 0;
+  // Below this the corpus has nothing on the query (an unrelated question
+  // scores ~0.32); render nothing rather than loosely related ayat.
+  if (best < NO_MATCH_SCORE) return groupIntoDoc([], text, limitAyat);
   const floor = Math.max(0.2, best * 0.8);
   const kept = hits.filter((r) => r.score >= floor);
 
   const MIN_AYAT = 6;
   const keptKeys = new Set(kept.map((r) => `${r.surah_number}:${r.ayah_number}`));
-  if (keptKeys.size < MIN_AYAT) {
+  if (keptKeys.size < MIN_AYAT && best >= FILL_SCORE) {
     for (const r of hits) {
       if (keptKeys.size >= MIN_AYAT) break;
       const k = `${r.surah_number}:${r.ayah_number}`;
@@ -268,7 +278,11 @@ export function groupIntoDoc(
       };
       byAyah.set(key, hit);
     }
-    hit.commentary.push({ content: r.content, source_file: r.source_file, score: r.score });
+    // Ayat without notes are searchable through their translation row; the
+    // translation already shows on the ayah, so it is not repeated as a note.
+    if (r.kind !== "translation") {
+      hit.commentary.push({ content: r.content, source_file: r.source_file, score: r.score });
+    }
   }
 
   const ordered = [...byAyah.values()]
@@ -325,6 +339,50 @@ export function groupIntoDoc(
 
 export type { Hit };
 
+const NO_MATCH_SCORE = 0.35;
+const FILL_SCORE = 0.45;
+
+let surahNameCache: Map<number, string> | null = null;
+
+async function surahNames(): Promise<Map<number, string>> {
+  if (surahNameCache) return surahNameCache;
+  const rows = await query<{ number: number; name_en: string }>("SELECT number, name_en FROM surah");
+  surahNameCache = new Map(rows.map((r) => [r.number, r.name_en]));
+  return surahNameCache;
+}
+
+/**
+ * Commentary of the ayat a query names, scored 1. When an ayah has no row of
+ * its own (the source wrote "(255)" inside a neighbour's notes), the notes of
+ * that surah that carry the number are returned instead.
+ */
+async function directHits(ranges: AyahRange[], filters: Filters): Promise<Hit[]> {
+  const out: Hit[] = [];
+  for (const r of ranges) {
+    if (filters.surah && filters.surah !== r.surah) continue;
+    const select = `SELECT c.content, c.kind, c.source_file, c.juz AS cjuz,
+            a.number AS ayah_number, s.number AS surah_number, s.name_en,
+            a.section_title, a.text_ar, a.translation, 1::float AS score
+     FROM commentary c
+     LEFT JOIN ayah a ON a.id = c.ayah_id
+     JOIN surah s ON s.id = c.surah_id`;
+    const rows = await query<Hit>(
+      `${select} WHERE s.number = $1 AND a.number BETWEEN $2 AND $3 ORDER BY a.number, c.ord LIMIT 40`,
+      [r.surah, r.from, r.to],
+    );
+    const present = new Set(rows.map((row) => row.ayah_number));
+    for (let ayah = r.from; ayah <= r.to; ayah++) {
+      if (present.has(ayah)) continue;
+      rows.push(...(await query<Hit>(
+        `${select} WHERE s.number = $1 AND c.content ~ $2 ORDER BY a.number NULLS LAST, c.ord LIMIT 10`,
+        [r.surah, `\\((${r.surah}\\s*:\\s*)?${ayah}\\)|${r.surah}:${ayah}(?![0-9])`],
+      )));
+    }
+    out.push(...rows.map((row) => ({ ...row, score: 1 })));
+  }
+  return out;
+}
+
 /**
  * Response document for the agent's render tool: full verbatim commentary for
  * the chosen ayat, in canonical order. Score is 1 (the agent picked them).
@@ -341,7 +399,7 @@ export async function buildDoc(
     return `(s.number = $${i - 1} AND a.number = $${i})`;
   });
   const rows = await query<Omit<Hit, "score" | "ayah_number"> & { ayah_number: number }>(
-    `SELECT c.content, c.source_file, c.juz AS cjuz,
+    `SELECT c.content, c.kind, c.source_file, c.juz AS cjuz,
             a.number AS ayah_number, s.number AS surah_number, s.name_en,
             a.section_title, a.text_ar, a.translation
      FROM commentary c
@@ -361,5 +419,52 @@ export async function buildDoc(
       (rank.get(`${a.surah_number}:${a.ayah_number}`) ?? Infinity) -
       (rank.get(`${b.surah_number}:${b.ayah_number}`) ?? Infinity),
   );
-  return groupIntoDoc(ordered.map((r) => ({ ...r, score: 1 })), title);
+  return groupIntoDoc(ordered.map((r) => ({ ...r, score: 1 })), title, refs.length);
+}
+
+export type SurahOverview = {
+  number: number;
+  name_en: string;
+  intro: { label: string | null; text: string }[];
+  sections: { title: string; from_ayah: number | null; to_ayah: number | null }[];
+  takeaways: { title: string | null; items: string[] }[];
+};
+
+/**
+ * The corpus's own map of one surah: its introduction (name, period of
+ * revelation, subject), the section headings with their ayah ranges, and the
+ * author's key-takeaway recaps. All text verbatim.
+ */
+export async function surahOverview(number: number): Promise<SurahOverview | null> {
+  const parts = await query<{ id: number; name_en: string }>(
+    `SELECT p.id, p.name_en FROM part p JOIN juz j ON j.id = p.juz_id
+     WHERE p.surah_number = $1 ORDER BY j.number, p.ord`,
+    [number],
+  );
+  if (!parts.length) return null;
+  const ids = parts.map((p) => p.id);
+  const intro = await query<{ label: string | null; text: string | null; items: { text: string }[] }>(
+    `SELECT label, text, items FROM front_matter_unit WHERE part_id = ANY($1) ORDER BY part_id, ord`,
+    [ids],
+  );
+  const sections = await query<{ title: string; from_ayah: number | null; to_ayah: number | null }>(
+    `SELECT title, from_ayah, to_ayah FROM section
+     WHERE part_id = ANY($1) AND title IS NOT NULL AND title NOT LIKE 'SURAH %'
+     ORDER BY from_ayah NULLS FIRST, ord`,
+    [ids],
+  );
+  const recaps = await query<{ title: string | null; items: { text: string }[] }>(
+    `SELECT title, items FROM recap WHERE part_id = ANY($1) ORDER BY part_id, ord`,
+    [ids],
+  );
+  return {
+    number,
+    name_en: parts[0].name_en,
+    intro: intro.map((r) => ({
+      label: r.label,
+      text: tidy([r.text ?? "", ...(r.items ?? []).map((it) => it.text)].filter(Boolean).join("\n")),
+    })),
+    sections,
+    takeaways: recaps.map((r) => ({ title: r.title, items: (r.items ?? []).map((it) => tidy(it.text)) })),
+  };
 }

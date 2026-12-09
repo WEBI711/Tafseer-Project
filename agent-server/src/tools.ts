@@ -5,8 +5,12 @@ import {
   defineTool,
   section,
   type Extension,
+  type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
-import { buildDoc, retrieve, surahView } from "../../app/src/lib/search";
+import type { Context } from "@earendil-works/chord";
+import { query } from "../../app/src/lib/db";
+import { buildDoc, retrieve, surahOverview, surahView } from "../../app/src/lib/search";
+import { findBadQuotes } from "./quotes";
 import type { Hit, ResponseDoc } from "../../app/src/lib/search";
 
 /** The rendered document of this conversation, committed by render_results. */
@@ -19,26 +23,78 @@ export const RenderedDoc = defineDoc<{ doc: ResponseDoc | null }>({
   initial: () => ({ doc: null }),
 });
 
-const SYSTEM_PROMPT = () => `You are the tafseer study companion of a Quran commentary app.
-You talk with the user in a relaxed conversation. You decide yourself when to search.
+/** Every ayah ref the read tools returned in this conversation: what an answer may cite. */
+const Evidence = defineDoc<{ refs: string[] }>({
+  kind: "app.evidence",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ refs: [] }),
+});
 
-Grounding rules — these always win:
-- Your ONLY source of knowledge is what your tools return. Never answer from
-  your own general knowledge about the Quran, tafseer, or Islam.
-- Cite every claim as (S:A) with the surah:ayah of the passage you relied on.
-- Any quoted text must be copied VERBATIM from tool output. Never paraphrase
-  a quote or invent wording.
-- If a search returns nothing relevant, say so, then try different wording or
-  a narrower surah/juz filter. If nothing works, tell the user plainly.
-- You may summarise and explain in your own words, but quotes stay exact.
+let corpusMap = "";
 
-When to render:
-- Call render_results ONLY when the user asked for passages, or asked a
-  search-style question whose answer is a set of ayat.
-- A plain question that one or two passages answer needs no render.
-- Never render on small talk, clarifications, or refusals.
+/** Set once at startup, before the harness opens, from loadCorpusMap(). */
+export function setCorpusMap(map: string) {
+  corpusMap = map;
+}
 
-Style: short paragraphs, no markdown headers, no HTML.`;
+const SYSTEM_PROMPT = () => `You are the study companion of a Quran tafseer app. You know one tafseer corpus: an English
+commentary with ayah translations, notes, hadith, lessons and "key takeaways". You help people
+learn from it and live by it.
+
+Grounding. These rules always win:
+- Your only source is what your tools return in this conversation. Never add facts from general
+  knowledge about the Quran, tafseer, hadith or fiqh.
+- Cite ayat as (surah:ayah), for example (2:255) or (4:11-12). Take the numbers from the tool output.
+- Text inside quote marks must be copied exactly from tool output, including marks such as ˹ ˺ and
+  brackets. Otherwise paraphrase without quote marks.
+  Never put your own wording, examples or suggested phrases in quote marks.
+- Attribute each point to the ayah whose block it came from in the tool output.
+- Keep a clear line between the commentary and your own reading. Introduce your own application or
+  inference with words like "In practice" or "One way to apply this", and never present it as the
+  commentary's view. Do not stretch a passage to a situation it is not about.
+- If the corpus does not cover something, say so plainly and offer what it does cover.
+
+How to work:
+- Search before you answer any question about the content. A named ayah or reference comes back first.
+- Use surah_overview for "what is this surah about", to find where a story or theme sits (its section
+  and ayah range), and to suggest related passages. It also has the author's key takeaways.
+- Use get_surah with from_ayah and to_ayah to read a passage in full. Do this for stories and for any
+  passage whose surah and ayat you know, instead of searching again and again.
+- Do not narrate tool use. Write nothing before a tool call; the user already sees a progress line.
+  Do all your tool calls first, then write the answer once.
+- Before an answer that quotes or cites the corpus, call check_answer once with the quotes and
+  citations you plan to use. Fix every problem it lists in your answer. Do not mention the check.
+
+How to answer:
+- Answer in the user's language. The corpus is in English: for a user who writes in another language,
+  explain the commentary in their language without quote marks, and quote only Arabic ayah text
+  that the tools returned. In Arabic, write short, simple sentences in Modern Standard Arabic.
+- Start with the direct answer in one or two sentences.
+- Then give the key points of the commentary, each with its citation, in short paragraphs or a short
+  list. Put each list item on its own line, starting with "- ". Use **bold** only for a few key terms.
+  No headings, no HTML.
+- Keep it focused: about 150-350 words, unless the user asks for more or wants a full story or walkthrough.
+- End with a last line that starts with "You could ask next:" and gives one or two short follow-up
+  questions the user may want, separated by " | ". Choose questions the corpus can answer.
+- For personal or emotional questions, be warm and gentle and connect the passages to the person's situation.
+- If a question is too vague to search well, ask one short clarifying question. Prefer to search and
+  answer the most likely meaning.
+
+Rendering in the reader:
+- Call render_results when the user asks to see passages, or when the answer rests on a set of ayat
+  they will want to read (a topic overview, a story, a ruling). Pass the ayat in priority order.
+- Do not render for small talk, refusals, or a short clarification.
+- Only render_results puts ayat in the reader. If you called it in this turn, you may say so in one
+  short sentence and name only the ayat the tool says it rendered. If you did not call it in this
+  turn, do not mention the reader at all.
+
+Corpus map (one line per surah: name, juz, the author's subject note, section headings). Use it to know
+where themes and stories are, to pick the right surah to search or read, and to suggest related passages.
+It is a guide only: never quote or cite from it; read the passage with a tool first.
+${corpusMap}`;
 
 const MAX_OUTPUT_CHARS = 15_000;
 
@@ -54,7 +110,7 @@ const searchCorpusTool = defineTool({
     limit: Type.Optional(Type.Number({ description: "Max passages, default 12, max 30" })),
   }),
   replay: "safe",
-  execute: async (args, api) => {
+  execute: async (args, api, context) => {
     const limit = Math.min(Math.max(args.limit ?? 12, 1), 30);
     const hits = await retrieve(args.query, { surah: args.surah, juz: args.juz }, limit);
     if (!hits.length) {
@@ -63,11 +119,12 @@ const searchCorpusTool = defineTool({
       };
     }
     let out = "";
-    for (const h of hits) {
+    for (const h of dedupeHits(hits)) {
       const block = formatHit(h);
       if (out.length + block.length > MAX_OUTPUT_CHARS) break;
       out += block;
     }
+    await remember(api, context, out);
     return { content: [{ type: "text", text: out.trim() }] };
   },
 });
@@ -75,26 +132,94 @@ const searchCorpusTool = defineTool({
 const getSurahTool = defineTool({
   name: "get_surah",
   description:
-    "Read one full surah from the corpus: sections, ayat with translations, and verbatim commentary, in order.",
-  parameters: Type.Object({ number: Type.Number({ description: "Surah number, 1-114" }) }),
+    "Read a surah from the corpus in order: section headings, ayah translations with their refs, and verbatim " +
+    "commentary. Pass from_ayah and to_ayah to read one passage in full; long surahs are cut otherwise.",
+  parameters: Type.Object({
+    number: Type.Number({ description: "Surah number, 1-114" }),
+    from_ayah: Type.Optional(Type.Number({ description: "First ayah to read" })),
+    to_ayah: Type.Optional(Type.Number({ description: "Last ayah to read" })),
+  }),
   replay: "safe",
-  execute: async (args) => {
+  execute: async (args, api, context) => {
     const view = await surahView(args.number);
     if (!view) {
       return { content: [{ type: "text", text: `Surah ${args.number} is not in the corpus.` }] };
     }
-    let out = "";
-    for (const d of view.documents) {
-      for (const b of d.blocks) {
-        const line = formatBlock(b.kind, b.text);
-        if (out.length + line.length > MAX_OUTPUT_CHARS) {
-          out += "\n[truncated]";
-          return { content: [{ type: "text", text: out }] };
-        }
-        out += line;
-      }
+    const blocks = passageBlocks(view.documents.flatMap((d) => d.blocks), args.number, args.from_ayah, args.to_ayah);
+    if (!blocks.length) {
+      return { content: [{ type: "text", text: `No commentary for those ayat of Surah ${args.number}.` }] };
     }
+    let out = "";
+    if (args.from_ayah !== undefined || args.to_ayah !== undefined) {
+      const entries = blocks.filter((b) => b.kind === "translation" && b.ref_ayah).map((b) => `${args.number}:${b.ref_ayah}`);
+      out += `[Corpus entries in this passage: ${entries.join(", ") || "none"}. Ayat without their own entry have no separate commentary.]\n`;
+    }
+    for (const b of blocks) {
+      const line = formatBlock(b.kind, b.text, b.kind === "translation" && b.ref_ayah ? `${args.number}:${b.ref_ayah}` : undefined);
+      if (out.length + line.length > MAX_OUTPUT_CHARS) {
+        const at = b.ref_ayah ?? lastAyah(out);
+        out += `\n[truncated${at ? ` near ayah ${at}: call get_surah with from_ayah=${at} to continue` : ""}]`;
+        await remember(api, context, out);
+        return { content: [{ type: "text", text: out }] };
+      }
+      out += line;
+    }
+    await remember(api, context, out);
     return { content: [{ type: "text", text: out.trim() }] };
+  },
+});
+
+const surahOverviewTool = defineTool({
+  name: "surah_overview",
+  description:
+    "The corpus's own map of a surah: its introduction (name, period of revelation, subject), every section " +
+    "heading with its ayah range, and the author's key takeaways. Use it to answer what a surah is about, to find " +
+    "where a story or theme sits before reading it, and to point the user to related passages.",
+  parameters: Type.Object({ number: Type.Number({ description: "Surah number, 1-114" }) }),
+  replay: "safe",
+  execute: async (args, api, context) => {
+    const o = await surahOverview(args.number);
+    if (!o) return { content: [{ type: "text", text: `Surah ${args.number} is not in the corpus.` }] };
+    let out = `Surah ${o.number} · ${o.name_en}\n\n<introduction>\n`;
+    for (const it of o.intro) out += `${it.label ? `${it.label}: ` : ""}${clip(it.text, 900)}\n`;
+    out += "</introduction>\n\n<sections>\n";
+    for (const s of o.sections) {
+      const range = s.from_ayah ? ` (${o.number}:${s.from_ayah}${s.to_ayah && s.to_ayah !== s.from_ayah ? `-${s.to_ayah}` : ""})` : "";
+      out += `- ${s.title}${range}\n`;
+    }
+    out += "</sections>\n\n<key_takeaways>\n";
+    for (const t of o.takeaways) {
+      out += `${t.title ?? "Takeaways"}\n`;
+      for (const item of t.items) out += `- ${clip(item, 300)}\n`;
+    }
+    out += "</key_takeaways>";
+    await remember(api, context, out);
+    return { content: [{ type: "text", text: clip(out, MAX_OUTPUT_CHARS) }] };
+  },
+});
+
+const checkAnswerTool = defineTool({
+  name: "check_answer",
+  description:
+    "Check your planned quotes and citations before you answer. Lists quotes that are not verbatim corpus text " +
+    "and citations that no tool returned in this conversation or that have no corpus entry.",
+  parameters: Type.Object({
+    quotes: Type.Array(Type.String(), { description: "Every text you will put in quote marks" }),
+    citations: Type.Array(Type.String(), { description: "Every surah:ayah you will cite, e.g. 2:255" }),
+  }),
+  replay: "safe",
+  execute: async (args, api, context) => {
+    const seen = new Set(await api.commit(async (tx) => [...(await tx.doc(Evidence, api.conversationId)).refs], context));
+    const problems: string[] = [];
+    const bad = await findBadQuotes(args.quotes.map((q) => ` "${q.replace(/^["“]|["”]$/g, "")}"`).join("\n"));
+    for (const q of bad) problems.push(`Not verbatim: "${clip(q, 120)}". Copy the exact words from tool output, or drop the quote marks.`);
+    const cited = [...new Set(args.citations.map((c) => /(\d{1,3})\s*:\s*(\d{1,3})/.exec(c)).filter(Boolean).map((m) => `${Number(m![1])}:${Number(m![2])}`))];
+    const inCorpus = await existingRefs(cited);
+    for (const ref of cited) {
+      if (!inCorpus.has(ref)) problems.push(`${ref} has no entry in the corpus. Do not attribute commentary to it.`);
+      else if (!seen.has(ref)) problems.push(`${ref} was not in any tool output. Read it first, or cite the ayah the point came from.`);
+    }
+    return { content: [{ type: "text", text: problems.length ? problems.map((p) => `- ${p}`).join("\n") : "No problems found." }] };
   },
 });
 
@@ -127,11 +252,15 @@ const renderResultsTool = defineTool({
       },
       context,
     );
+    const rendered = doc.groups.flatMap((g) => g.ayat.map((a) => `${g.surah}:${a.number}`));
+    const missing = args.ayah_refs.map((r) => `${r.surah}:${r.ayah}`).filter((r) => !rendered.includes(r));
     return {
       content: [
         {
           type: "text",
-          text: `Rendered ${doc.stats.ayat} ayat from ${doc.stats.surahs} surah(s) in the reader.`,
+          text:
+            `Rendered ${rendered.length} ayat in the reader: ${rendered.join(", ")}.` +
+            (missing.length ? ` Not rendered, because the corpus has no entry for them: ${missing.join(", ")}.` : ""),
         },
       ],
     };
@@ -141,29 +270,96 @@ const renderResultsTool = defineTool({
 export const Tafseer: Extension = defineExtension({
   name: "tafseer",
   sections: [section("tafseer", SYSTEM_PROMPT, { tag: false })],
-  tools: [searchCorpusTool, getSurahTool, renderResultsTool],
+  tools: [searchCorpusTool, surahOverviewTool, getSurahTool, renderResultsTool, checkAnswerTool],
 });
 
 
 // Helpers
 
-function formatHit(h: Hit): string {
-  const ref = h.ayah_number !== null ? `${h.surah_number}:${h.ayah_number}` : `Surah ${h.surah_number}`;
-  const head = `\n[${ref} · juz ${h.cjuz ?? "?"} · ${h.source_file ?? "unknown source"}]\n`;
+function formatHit(h: Hit & { refs?: string }): string {
+  const ref = h.refs ?? (h.ayah_number !== null ? `${h.surah_number}:${h.ayah_number}` : `Surah ${h.surah_number} (surah note)`);
+  const section = h.section_title ? ` · ${h.section_title}` : "";
+  const head = `\n[${ref} · ${h.name_en}${section}]\n`;
   const translation = h.translation ? `Ayah translation: ${h.translation}\n` : "";
+  if (h.kind === "translation") return `${head}${translation}(no commentary on this ayah)\n`;
   return head + translation + clip(h.content, 1_500) + "\n";
 }
 
-function formatBlock(kind: string, text: string): string {
+function formatBlock(kind: string, text: string, ref?: string): string {
   const label =
     kind === "arabic" ? "arabic"
     : kind === "translation" ? "translation"
     : kind === "section_heading" || kind === "heading" ? "heading"
     : kind === "juz_header" || kind === "surah_header" ? "header"
     : "prose";
-  return `\n<${label}>${clip(text, 600)}</${label}>\n`;
+  const attr = ref ? ` ref="${ref}"` : "";
+  return `\n<${label}${attr}>${clip(text, 600)}</${label}>\n`;
 }
 
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
+}
+/** Notes shared by several ayat (one multi-ayah unit) appear once, with the ayah range. */
+function dedupeHits(hits: Hit[]): (Hit & { refs?: string })[] {
+  const byContent = new Map<string, Hit & { ayat: number[] }>();
+  for (const h of hits) {
+    const seen = byContent.get(h.content);
+    if (seen && seen.surah_number === h.surah_number && h.ayah_number !== null) seen.ayat.push(h.ayah_number);
+    else if (!seen) byContent.set(h.content, { ...h, ayat: h.ayah_number !== null ? [h.ayah_number] : [] });
+  }
+  return [...byContent.values()].map((h) => {
+    if (h.ayat.length < 2) return h;
+    const sorted = [...new Set(h.ayat)].sort((a, b) => a - b);
+    return { ...h, refs: `${h.surah_number}:${sorted[0]}-${sorted[sorted.length - 1]}` };
+  });
+}
+
+/** Blocks of one ayah range: from the unit that holds from_ayah up to the unit after to_ayah. */
+function passageBlocks<T extends { kind: string; ref_ayah: number | null; ref_surah: number | null }>(
+  blocks: T[], surah: number, from?: number, to?: number,
+): T[] {
+  if (from === undefined && to === undefined) return blocks;
+  const lo = from ?? 1;
+  const hi = to ?? Number.MAX_SAFE_INTEGER;
+  // Units of this surah only: a translation quoted from another surah is not a boundary.
+  const ownUnit = (b: T) => b.kind === "translation" && b.ref_ayah !== null && (b.ref_surah === null || b.ref_surah === surah);
+  const units = blocks.map((b, i) => ({ i, ayah: ownUnit(b) ? b.ref_ayah : null })).filter((u) => u.ayah !== null);
+  const startUnit = [...units].reverse().find((u) => u.ayah! <= lo) ?? units.find((u) => u.ayah! >= lo);
+  if (!startUnit) return [];
+  const endUnit = units.find((u) => u.ayah! > hi && u.i > startUnit.i);
+  let start = startUnit.i;
+  while (start > 0 && ["section_heading", "heading"].includes(blocks[start - 1].kind)) start--;
+  return blocks.slice(start, endUnit?.i ?? blocks.length);
+}
+
+function lastAyah(out: string): number | null {
+  const all = [...out.matchAll(/ref="\d+:(\d+)"/g)];
+  return all.length ? Number(all[all.length - 1][1]) : null;
+}
+
+/** Adds the ayah refs in a tool's output to the conversation's evidence. */
+async function remember(api: ToolExecutionApi, context: Context, out: string) {
+  const refs = new Set<string>();
+  for (const m of out.matchAll(/(?<![\d:])(\d{1,3})\s*:\s*(\d{1,3})(?:\s*-\s*(\d{1,3}))?(?![\d:])/g)) {
+    const surah = Number(m[1]);
+    const from = Number(m[2]);
+    const to = Math.min(Number(m[3] ?? from), from + 40);
+    for (let a = from; a <= to; a++) refs.add(`${surah}:${a}`);
+  }
+  if (!refs.size) return;
+  await api.commit(async (tx) => {
+    const doc = await tx.doc(Evidence, api.conversationId);
+    doc.refs = [...new Set([...doc.refs, ...refs])];
+  }, context);
+}
+
+/** Which of the refs have an ayah row in the search layer. */
+async function existingRefs(refs: string[]): Promise<Set<string>> {
+  if (!refs.length) return new Set();
+  const rows = await query<{ ref: string }>(
+    `SELECT s.number || ':' || a.number AS ref FROM ayah a JOIN surah s ON s.id = a.surah_id
+     WHERE s.number || ':' || a.number = ANY($1)`,
+    [refs],
+  );
+  return new Set(rows.map((r) => r.ref));
 }

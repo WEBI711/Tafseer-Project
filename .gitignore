@@ -25,3 +25,6 @@ source/Archive.zip
 
 # Generated archify diagrams
 .archify/
+
+# Eval run output
+evals/runs/

@@ -30,7 +30,9 @@ function conversationId(): string | undefined {
 function toolLabel(name: string, args?: Record<string, unknown>): string {
   if (name === "search_corpus") return "Searching the corpus…";
   if (name === "get_surah") return `Reading Surah ${args?.number ?? ""}…`;
+  if (name === "surah_overview") return `Looking at the outline of Surah ${args?.number ?? ""}…`;
   if (name === "render_results") return "Rendering the passages…";
+  if (name === "check_answer") return "Checking the answer against the tafseer…";
   return "Working…";
 }
 
@@ -159,6 +161,21 @@ export default function Workspace() {
     mainRef.current?.scrollTo({ top: 0 });
   }, []);
 
+  /** Opens the ayat a chat citation points at, then scrolls to the first one. */
+  const openCitation = useCallback(async (ref: string) => {
+    const res = await fetch(`/api/passage?ref=${encodeURIComponent(ref)}`);
+    if (!res.ok) return;
+    const doc: ResponseDoc = await res.json();
+    const docId = `cite-${ref}`;
+    setDocs((d) => ({ ...d, [docId]: doc }));
+    setView({ kind: "query", docId });
+    setActive({});
+    const [surahNumber, ayah] = ref.split(/[:\-–]/);
+    window.setTimeout(() => {
+      document.getElementById(`ayah-${surahNumber}-${ayah}`)?.scrollIntoView({ block: "start" });
+    }, 60);
+  }, []);
+
   /** Sends a question to the agent, streams the answer, renders the document. */
   const ask = useCallback(
     async (question: string, opts: { refine?: boolean; filters?: Filters } = {}) => {
@@ -235,6 +252,8 @@ export default function Workspace() {
               }
             } else if (event === "delta") {
               patchLast((msg) => ({ ...msg, text: msg.text + data.text, tool: undefined }));
+            } else if (event === "final") {
+              if (data.text) patchLast((msg) => ({ ...msg, text: data.text, tool: undefined }));
             } else if (event === "done") {
               patchLast((msg) => ({ ...msg, streaming: false }));
             } else if (event === "error") {
@@ -335,6 +354,7 @@ export default function Workspace() {
         onAsk={(q) => ask(q)}
         onRefine={refine}
         onShowInReader={openDoc}
+        onCite={openCitation}
         onCollapse={() => setRightHidden(true)}
         currentDoc={currentDoc}
         recent={recent}

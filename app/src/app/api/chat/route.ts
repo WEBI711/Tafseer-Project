@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
  *   event: delta   -> answer text chunks
  *   event: tool    -> a tool started running
  *   event: doc     -> the agent rendered a document for the reader
+ *   event: final   -> the complete answer text; replaces the streamed deltas
  *   event: done / error
  */
 export async function POST(req: Request) {

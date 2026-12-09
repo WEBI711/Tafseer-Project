@@ -7,10 +7,14 @@ import {
   watchEvents,
   type AgentEvent,
   type ConversationId,
+  type EntryRecord,
+  type MessageChange,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createGatewayModels, CHAT_MODEL } from "./gateway";
-import { RenderedDoc, Tafseer } from "./tools";
+import { dropReaderClaims, guardQuotes } from "./quotes";
+import { loadCorpusMap } from "./corpus-map";
+import { RenderedDoc, setCorpusMap, Tafseer } from "./tools";
 
 const PORT = Number(process.env.AGENT_SERVER_PORT ?? 3101);
 const DB_FILE = process.env.AGENT_SQLITE ?? "./agent.sqlite";
@@ -18,6 +22,7 @@ const DB_FILE = process.env.AGENT_SQLITE ?? "./agent.sqlite";
 // Main
 
 async function main() {
+  setCorpusMap(await loadCorpusMap());
   const registry = createRegistry();
   registry.install(Tafseer);
 
@@ -78,18 +83,28 @@ async function handleAsk(
   const stream = await watchEvents(harness, conversation.id, ctx);
   res.on("close", () => void stream.stop());
 
-  const submission = await conversation.submit({ type: "input", content: query }, ctx);
+  const text = new TextRelay(send);
+  const rendered = { value: false };
+  let runEnded = false;
   stream.start(async (events) => {
-    for (const event of events) await mapEvent(event, harness, conversation.id, send, ctx);
+    for (const event of events) {
+      if (event.type === "run_end") runEnded = true;
+      await mapEvent(event, harness, conversation.id, send, text, rendered, ctx);
+    }
   });
+  const submission = await conversation.submit({ type: "input", content: query }, ctx);
 
-  // The settle commit carries the final events; give the stream a moment to
-  // deliver that last batch before closing.
+  // The settle commit carries the final events; wait for the run to end so the
+  // last batch reaches the client before the stream closes.
   const settled = await submission.wait(ctx);
   if (settled.status === "unanswered") {
     send("error", { message: settled.reason ?? "The agent could not answer." });
   }
-  await sleep(300);
+  for (let waited = 0; !runEnded && waited < 3000; waited += 50) await sleep(50);
+  // Streamed deltas are best effort (the watch can drop a coalesced change);
+  // the final text comes from the committed messages and replaces them.
+  const answer = rendered.value ? text.finalText() : dropReaderClaims(text.finalText());
+  send("final", { text: await guardQuotes(answer) });
   send("done", {});
   res.end();
 }
@@ -108,13 +123,22 @@ async function mapEvent(
   harness: Harness,
   conversationId: ConversationId,
   send: (event: string, data: unknown) => void,
+  text: TextRelay,
+  rendered: { value: boolean },
   ctx: Context,
 ): Promise<void> {
   switch (event.type) {
+    case "message_start":
+      text.startMessage();
+      return;
     case "message_update":
-      for (const change of event.changes) {
-        if (change.type === "text_delta") send("delta", { text: change.delta });
-      }
+      for (const change of event.changes) text.apply(change);
+      return;
+    case "message_end":
+      text.endMessage(event.entry);
+      return;
+    case "snapshot":
+      text.snapshot(event);
       return;
     case "tool_execution_start":
       send("tool", { name: event.toolName, args: event.args });
@@ -123,12 +147,101 @@ async function mapEvent(
       if (event.toolName === "render_results") {
         const state = await harness.documentState(RenderedDoc, conversationId, ctx);
         const doc = state?.value?.doc ?? null;
-        if (doc) send("doc", { doc, refine: false });
+        if (doc) {
+          rendered.value = true;
+          send("doc", { doc, refine: false });
+        }
       }
       return;
     case "task_failed":
       send("error", { message: event.message });
       return;
+  }
+}
+
+/**
+ * Relays assistant text to the client exactly once. The watch may coalesce a
+ * batch, so text arrives as deltas, inside a block start, or only in the
+ * finished block/message. The relay keeps the authoritative text of each
+ * content block, rebuilds the message text after every change, and sends only
+ * the part not sent yet. Separate assistant messages get a paragraph break.
+ */
+const NARRATION_MAX = 300;
+
+class TextRelay {
+  private blocks = new Map<number, string>();
+  private sent = "";
+  private anyText = false;
+  private finished: string[] = [];
+
+  constructor(private send: (event: string, data: unknown) => void) {}
+
+  startMessage() {
+    this.blocks.clear();
+    this.sent = "";
+  }
+
+  apply(change: MessageChange) {
+    if (change.type === "text_delta") {
+      this.blocks.set(change.contentIndex, (this.blocks.get(change.contentIndex) ?? "") + change.delta);
+    }
+    if ((change.type === "text_start" || change.type === "block") && change.block.type === "text") {
+      this.blocks.set(change.contentIndex, change.block.text);
+    }
+    if (change.type === "message") this.setAll(change.message.content);
+    this.sync();
+  }
+
+  endMessage(entry: EntryRecord) {
+    const message = (entry as { model?: { role: string; content: unknown }[] }).model?.[0];
+    if (message?.role === "assistant" && Array.isArray(message.content)) {
+      this.setAll(message.content);
+      this.sync();
+      const text = this.joined();
+      // Short text in a message that also calls tools is narration ("Let me look…"), not answer.
+      const callsTools = message.content.some((b) => (b as { type?: string }).type === "toolCall");
+      if (text && !(callsTools && text.length < NARRATION_MAX)) this.finished.push(text);
+    }
+    this.startMessage();
+  }
+
+  /**
+   * The turn's complete answer, from committed messages only. A short closing
+   * message about the reader after a full answer repeats that answer's own
+   * closing, so it is left out.
+   */
+  finalText(): string {
+    const last = this.finished[this.finished.length - 1] ?? "";
+    const closingOnly = this.finished.length > 1 && last.length < 400 && /\breader\b|القارئ/i.test(last);
+    return (closingOnly ? this.finished.slice(0, -1) : this.finished).join("\n\n");
+  }
+
+  /** An overflow snapshot carries the in-flight message in full. */
+  snapshot(event: Extract<AgentEvent, { type: "snapshot" }>) {
+    const content = event.generation?.message?.content;
+    if (!content) return;
+    this.setAll(content);
+    this.sync();
+  }
+
+  private setAll(content: readonly unknown[]) {
+    content.forEach((block, i) => {
+      const b = block as { type?: string; text?: string };
+      if (b.type === "text" && typeof b.text === "string") this.blocks.set(i, b.text);
+    });
+  }
+
+  private joined(): string {
+    return [...this.blocks.entries()].sort(([a], [b]) => a - b).map(([, t]) => t).join("");
+  }
+
+  private sync() {
+    const full = this.joined();
+    if (full.length <= this.sent.length || !full.startsWith(this.sent)) return;
+    if (!this.sent && this.anyText) this.send("delta", { text: "\n\n" });
+    this.send("delta", { text: full.slice(this.sent.length) });
+    this.sent = full;
+    this.anyText = true;
   }
 }
 
