@@ -16,6 +16,8 @@ mkdir -p "$RUN_DIR"
 set -a
 source app/.env.local
 set +a
+# EVAL_CHAT_MODEL tries another agent model without editing .env.local.
+export TAFSEER_CHAT_MODEL="${EVAL_CHAT_MODEL:-$TAFSEER_CHAT_MODEL}"
 export DATABASE_URL="${EVAL_DATABASE_URL:?set EVAL_DATABASE_URL}"
 
 # The key is shared with production: never let an eval spend the last credits.
