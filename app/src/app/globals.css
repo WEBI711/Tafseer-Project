@@ -233,6 +233,12 @@ p.pull-lead.ar-lead .ar-inline{font-size:1em;color:var(--ink-body)}
              letter-spacing:.1em;text-transform:uppercase;color:var(--emerald);margin-left:10px;cursor:pointer;
              border:0;background:0;padding:0}
 .a p{margin:0 0 16px;color:var(--ink-body);font-size:16.5px;white-space:pre-wrap}
+.a ul,.a ol{margin:0 0 16px;padding-left:22px;color:var(--ink-body);font-size:16.5px}
+.a li{margin:0 0 8px}
+.a strong{color:var(--ink);font-weight:600}
+.cite-link{font:inherit;color:var(--emerald);background:none;border:0;padding:0;cursor:pointer;
+  border-bottom:1px dotted var(--emerald-soft)}
+.cite-link:hover{border-bottom-color:var(--emerald)}
 .refine{display:flex;align-items:center;gap:var(--sp-2);font-size:12.5px;color:var(--ink-soft);font-family:var(--f-ui);
         background:var(--paper);border:1px solid var(--rule);border-radius:var(--radius);padding:9px 13px;margin:0 0 14px}
 .refine .dot{width:7px;height:7px;border-radius:50%;background:var(--emerald);flex:none}

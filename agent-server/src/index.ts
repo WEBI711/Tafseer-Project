@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { appendFileSync } from "node:fs";
 import type { Context } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -7,6 +8,8 @@ import {
   watchEvents,
   type AgentEvent,
   type ConversationId,
+  type EntryRecord,
+  type MessageChange,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createGatewayModels, CHAT_MODEL } from "./gateway";
@@ -78,18 +81,24 @@ async function handleAsk(
   const stream = await watchEvents(harness, conversation.id, ctx);
   res.on("close", () => void stream.stop());
 
-  const submission = await conversation.submit({ type: "input", content: query }, ctx);
+  const text = new TextRelay(send);
+  let runEnded = false;
   stream.start(async (events) => {
-    for (const event of events) await mapEvent(event, harness, conversation.id, send, ctx);
+    for (const event of events) {
+      if (process.env.AGENT_DEBUG_EVENTS) appendFileSync(process.env.AGENT_DEBUG_EVENTS, JSON.stringify(event) + "\n");
+      if (event.type === "run_end") runEnded = true;
+      await mapEvent(event, harness, conversation.id, send, text, ctx);
+    }
   });
+  const submission = await conversation.submit({ type: "input", content: query }, ctx);
 
-  // The settle commit carries the final events; give the stream a moment to
-  // deliver that last batch before closing.
+  // The settle commit carries the final events; wait for the run to end so the
+  // last batch reaches the client before the stream closes.
   const settled = await submission.wait(ctx);
   if (settled.status === "unanswered") {
     send("error", { message: settled.reason ?? "The agent could not answer." });
   }
-  await sleep(300);
+  for (let waited = 0; !runEnded && waited < 3000; waited += 50) await sleep(50);
   send("done", {});
   res.end();
 }
@@ -108,13 +117,21 @@ async function mapEvent(
   harness: Harness,
   conversationId: ConversationId,
   send: (event: string, data: unknown) => void,
+  text: TextRelay,
   ctx: Context,
 ): Promise<void> {
   switch (event.type) {
+    case "message_start":
+      text.startMessage();
+      return;
     case "message_update":
-      for (const change of event.changes) {
-        if (change.type === "text_delta") send("delta", { text: change.delta });
-      }
+      for (const change of event.changes) text.apply(change);
+      return;
+    case "message_end":
+      text.endMessage(event.entry);
+      return;
+    case "snapshot":
+      text.snapshot(event);
       return;
     case "tool_execution_start":
       send("tool", { name: event.toolName, args: event.args });
@@ -129,6 +146,70 @@ async function mapEvent(
     case "task_failed":
       send("error", { message: event.message });
       return;
+  }
+}
+
+/**
+ * Relays assistant text to the client exactly once. The watch may coalesce a
+ * batch, so text arrives as deltas, inside a block start, or only in the
+ * finished block/message. The relay keeps the authoritative text of each
+ * content block, rebuilds the message text after every change, and sends only
+ * the part not sent yet. Separate assistant messages get a paragraph break.
+ */
+class TextRelay {
+  private blocks = new Map<number, string>();
+  private sent = "";
+  private anyText = false;
+
+  constructor(private send: (event: string, data: unknown) => void) {}
+
+  startMessage() {
+    this.blocks.clear();
+    this.sent = "";
+  }
+
+  apply(change: MessageChange) {
+    if (change.type === "text_delta") {
+      this.blocks.set(change.contentIndex, (this.blocks.get(change.contentIndex) ?? "") + change.delta);
+    }
+    if ((change.type === "text_start" || change.type === "block") && change.block.type === "text") {
+      this.blocks.set(change.contentIndex, change.block.text);
+    }
+    if (change.type === "message") this.setAll(change.message.content);
+    this.sync();
+  }
+
+  endMessage(entry: EntryRecord) {
+    const message = (entry as { model?: { role: string; content: unknown }[] }).model?.[0];
+    if (message?.role === "assistant" && Array.isArray(message.content)) {
+      this.setAll(message.content);
+      this.sync();
+    }
+    this.startMessage();
+  }
+
+  /** An overflow snapshot carries the in-flight message in full. */
+  snapshot(event: Extract<AgentEvent, { type: "snapshot" }>) {
+    const content = event.generation?.message?.content;
+    if (!content) return;
+    this.setAll(content);
+    this.sync();
+  }
+
+  private setAll(content: readonly unknown[]) {
+    content.forEach((block, i) => {
+      const b = block as { type?: string; text?: string };
+      if (b.type === "text" && typeof b.text === "string") this.blocks.set(i, b.text);
+    });
+  }
+
+  private sync() {
+    const full = [...this.blocks.entries()].sort(([a], [b]) => a - b).map(([, t]) => t).join("");
+    if (full.length <= this.sent.length || !full.startsWith(this.sent)) return;
+    if (!this.sent && this.anyText) this.send("delta", { text: "\n\n" });
+    this.send("delta", { text: full.slice(this.sent.length) });
+    this.sent = full;
+    this.anyText = true;
   }
 }
 

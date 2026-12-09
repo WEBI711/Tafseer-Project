@@ -159,6 +159,21 @@ export default function Workspace() {
     mainRef.current?.scrollTo({ top: 0 });
   }, []);
 
+  /** Opens the ayat a chat citation points at, then scrolls to the first one. */
+  const openCitation = useCallback(async (ref: string) => {
+    const res = await fetch(`/api/passage?ref=${encodeURIComponent(ref)}`);
+    if (!res.ok) return;
+    const doc: ResponseDoc = await res.json();
+    const docId = `cite-${ref}`;
+    setDocs((d) => ({ ...d, [docId]: doc }));
+    setView({ kind: "query", docId });
+    setActive({});
+    const [surahNumber, ayah] = ref.split(/[:\-–]/);
+    window.setTimeout(() => {
+      document.getElementById(`ayah-${surahNumber}-${ayah}`)?.scrollIntoView({ block: "start" });
+    }, 60);
+  }, []);
+
   /** Sends a question to the agent, streams the answer, renders the document. */
   const ask = useCallback(
     async (question: string, opts: { refine?: boolean; filters?: Filters } = {}) => {
@@ -335,6 +350,7 @@ export default function Workspace() {
         onAsk={(q) => ask(q)}
         onRefine={refine}
         onShowInReader={openDoc}
+        onCite={openCitation}
         onCollapse={() => setRightHidden(true)}
         currentDoc={currentDoc}
         recent={recent}

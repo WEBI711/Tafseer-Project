@@ -51,7 +51,7 @@ async function runScenario(s: Scenario) {
       streamLoss: Math.max(0, t.answer.replace(/\s/g, "").length - reply.answer.replace(/\s/g, "").length),
     });
     if (i === MAX_TURNS - 1) break;
-    const next = (await llm(USER_MODEL, simulatorPrompt(s, turns), 300)).trim();
+    const next = (await llm(USER_MODEL, simulatorPrompt(s, turns), 1500)).trim();
     if (!next || next.includes("[DONE]")) break;
     user = next;
   }

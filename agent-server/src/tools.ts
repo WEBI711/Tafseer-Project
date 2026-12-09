@@ -19,26 +19,46 @@ export const RenderedDoc = defineDoc<{ doc: ResponseDoc | null }>({
   initial: () => ({ doc: null }),
 });
 
-const SYSTEM_PROMPT = () => `You are the tafseer study companion of a Quran commentary app.
-You talk with the user in a relaxed conversation. You decide yourself when to search.
+const SYSTEM_PROMPT = () => `You are the study companion of a Quran tafseer app. You know one tafseer corpus: an English
+commentary with ayah translations, notes, hadith, lessons and "key takeaways". You help people
+learn from it and live by it.
 
-Grounding rules — these always win:
-- Your ONLY source of knowledge is what your tools return. Never answer from
-  your own general knowledge about the Quran, tafseer, or Islam.
-- Cite every claim as (S:A) with the surah:ayah of the passage you relied on.
-- Any quoted text must be copied VERBATIM from tool output. Never paraphrase
-  a quote or invent wording.
-- If a search returns nothing relevant, say so, then try different wording or
-  a narrower surah/juz filter. If nothing works, tell the user plainly.
-- You may summarise and explain in your own words, but quotes stay exact.
+Grounding. These rules always win:
+- Your only source is what your tools return in this conversation. Never add facts from general
+  knowledge about the Quran, tafseer, hadith or fiqh.
+- Cite ayat as (surah:ayah), for example (2:255) or (4:11-12). Take the numbers from the tool output.
+- Text inside quote marks must be copied exactly from tool output. Otherwise paraphrase without quote marks.
+  Never put your own wording, examples or suggested phrases in quote marks.
+- Attribute each point to the ayah whose block it came from in the tool output.
+- Keep a clear line between the commentary and your own reading. Introduce your own application or
+  inference with words like "In practice" or "One way to apply this", and never present it as the
+  commentary's view. Do not stretch a passage to a situation it is not about.
+- If the corpus does not cover something, say so plainly and offer what it does cover.
 
-When to render:
-- Call render_results ONLY when the user asked for passages, or asked a
-  search-style question whose answer is a set of ayat.
-- A plain question that one or two passages answer needs no render.
-- Never render on small talk, clarifications, or refusals.
+How to work:
+- Search before you answer any question about the content. A named ayah or reference comes back first.
+- Use get_surah with from_ayah and to_ayah to read a passage in full. Do this for stories and for any
+  passage whose surah and ayat you know, instead of searching again and again.
+- Do not narrate tool use. Write nothing before a tool call; the user already sees a progress line.
 
-Style: short paragraphs, no markdown headers, no HTML.`;
+How to answer:
+- Answer in the user's language. The corpus is in English: for a user who writes in another language,
+  explain the commentary in their language without quote marks, and quote only Arabic ayah text
+  that the tools returned.
+- Start with the direct answer in one or two sentences.
+- Then give the key points of the commentary, each with its citation, in short paragraphs or a short
+  list. Use **bold** only for a few key terms. No headings, no HTML.
+- Keep it focused: about 150-350 words, unless the user asks for more or wants a full story or walkthrough.
+- End with one short line that points to a related passage or a next step.
+- For personal or emotional questions, be warm and gentle and connect the passages to the person's situation.
+- If a question is too vague to search well, ask one short clarifying question. Prefer to search and
+  answer the most likely meaning.
+
+Rendering in the reader:
+- Call render_results when the user asks to see passages, or when the answer rests on a set of ayat
+  they will want to read (a topic overview, a story, a ruling). Pass the ayat in priority order.
+- Do not render for small talk, refusals, or a short clarification.
+- After rendering, mention only the ayat the tool says it rendered.`;
 
 const MAX_OUTPUT_CHARS = 15_000;
 
@@ -63,7 +83,7 @@ const searchCorpusTool = defineTool({
       };
     }
     let out = "";
-    for (const h of hits) {
+    for (const h of dedupeHits(hits)) {
       const block = formatHit(h);
       if (out.length + block.length > MAX_OUTPUT_CHARS) break;
       out += block;
@@ -75,24 +95,32 @@ const searchCorpusTool = defineTool({
 const getSurahTool = defineTool({
   name: "get_surah",
   description:
-    "Read one full surah from the corpus: sections, ayat with translations, and verbatim commentary, in order.",
-  parameters: Type.Object({ number: Type.Number({ description: "Surah number, 1-114" }) }),
+    "Read a surah from the corpus in order: section headings, ayah translations with their refs, and verbatim " +
+    "commentary. Pass from_ayah and to_ayah to read one passage in full; long surahs are cut otherwise.",
+  parameters: Type.Object({
+    number: Type.Number({ description: "Surah number, 1-114" }),
+    from_ayah: Type.Optional(Type.Number({ description: "First ayah to read" })),
+    to_ayah: Type.Optional(Type.Number({ description: "Last ayah to read" })),
+  }),
   replay: "safe",
   execute: async (args) => {
     const view = await surahView(args.number);
     if (!view) {
       return { content: [{ type: "text", text: `Surah ${args.number} is not in the corpus.` }] };
     }
+    const blocks = passageBlocks(view.documents.flatMap((d) => d.blocks), args.from_ayah, args.to_ayah);
+    if (!blocks.length) {
+      return { content: [{ type: "text", text: `No commentary for those ayat of Surah ${args.number}.` }] };
+    }
     let out = "";
-    for (const d of view.documents) {
-      for (const b of d.blocks) {
-        const line = formatBlock(b.kind, b.text);
-        if (out.length + line.length > MAX_OUTPUT_CHARS) {
-          out += "\n[truncated]";
-          return { content: [{ type: "text", text: out }] };
-        }
-        out += line;
+    for (const b of blocks) {
+      const line = formatBlock(b.kind, b.text, b.kind === "translation" && b.ref_ayah ? `${args.number}:${b.ref_ayah}` : undefined);
+      if (out.length + line.length > MAX_OUTPUT_CHARS) {
+        const at = b.ref_ayah ?? lastAyah(out);
+        out += `\n[truncated${at ? ` near ayah ${at}: call get_surah with from_ayah=${at} to continue` : ""}]`;
+        return { content: [{ type: "text", text: out }] };
       }
+      out += line;
     }
     return { content: [{ type: "text", text: out.trim() }] };
   },
@@ -127,11 +155,15 @@ const renderResultsTool = defineTool({
       },
       context,
     );
+    const rendered = doc.groups.flatMap((g) => g.ayat.map((a) => `${g.surah}:${a.number}`));
+    const missing = args.ayah_refs.map((r) => `${r.surah}:${r.ayah}`).filter((r) => !rendered.includes(r));
     return {
       content: [
         {
           type: "text",
-          text: `Rendered ${doc.stats.ayat} ayat from ${doc.stats.surahs} surah(s) in the reader.`,
+          text:
+            `Rendered ${rendered.length} ayat in the reader: ${rendered.join(", ")}.` +
+            (missing.length ? ` Not rendered (no commentary row): ${missing.join(", ")}.` : ""),
         },
       ],
     };
@@ -147,23 +179,59 @@ export const Tafseer: Extension = defineExtension({
 
 // Helpers
 
-function formatHit(h: Hit): string {
-  const ref = h.ayah_number !== null ? `${h.surah_number}:${h.ayah_number}` : `Surah ${h.surah_number}`;
-  const head = `\n[${ref} · juz ${h.cjuz ?? "?"} · ${h.source_file ?? "unknown source"}]\n`;
+function formatHit(h: Hit & { refs?: string }): string {
+  const ref = h.refs ?? (h.ayah_number !== null ? `${h.surah_number}:${h.ayah_number}` : `Surah ${h.surah_number} (surah note)`);
+  const section = h.section_title ? ` · ${h.section_title}` : "";
+  const head = `\n[${ref} · ${h.name_en}${section}]\n`;
   const translation = h.translation ? `Ayah translation: ${h.translation}\n` : "";
+  if (h.kind === "translation") return `${head}${translation}(no commentary on this ayah)\n`;
   return head + translation + clip(h.content, 1_500) + "\n";
 }
 
-function formatBlock(kind: string, text: string): string {
+function formatBlock(kind: string, text: string, ref?: string): string {
   const label =
     kind === "arabic" ? "arabic"
     : kind === "translation" ? "translation"
     : kind === "section_heading" || kind === "heading" ? "heading"
     : kind === "juz_header" || kind === "surah_header" ? "header"
     : "prose";
-  return `\n<${label}>${clip(text, 600)}</${label}>\n`;
+  const attr = ref ? ` ref="${ref}"` : "";
+  return `\n<${label}${attr}>${clip(text, 600)}</${label}>\n`;
 }
 
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
+}
+/** Notes shared by several ayat (one multi-ayah unit) appear once, with the ayah range. */
+function dedupeHits(hits: Hit[]): (Hit & { refs?: string })[] {
+  const byContent = new Map<string, Hit & { ayat: number[] }>();
+  for (const h of hits) {
+    const seen = byContent.get(h.content);
+    if (seen && seen.surah_number === h.surah_number && h.ayah_number !== null) seen.ayat.push(h.ayah_number);
+    else if (!seen) byContent.set(h.content, { ...h, ayat: h.ayah_number !== null ? [h.ayah_number] : [] });
+  }
+  return [...byContent.values()].map((h) => {
+    if (h.ayat.length < 2) return h;
+    const sorted = [...new Set(h.ayat)].sort((a, b) => a - b);
+    return { ...h, refs: `${h.surah_number}:${sorted[0]}-${sorted[sorted.length - 1]}` };
+  });
+}
+
+/** Blocks of one ayah range: from the unit that holds from_ayah up to the unit after to_ayah. */
+function passageBlocks<T extends { kind: string; ref_ayah: number | null }>(blocks: T[], from?: number, to?: number): T[] {
+  if (from === undefined && to === undefined) return blocks;
+  const lo = from ?? 1;
+  const hi = to ?? Number.MAX_SAFE_INTEGER;
+  const units = blocks.map((b, i) => ({ i, ayah: b.kind === "translation" ? b.ref_ayah : null })).filter((u) => u.ayah !== null);
+  const startUnit = [...units].reverse().find((u) => u.ayah! <= lo) ?? units.find((u) => u.ayah! >= lo);
+  if (!startUnit) return [];
+  const endUnit = units.find((u) => u.ayah! > hi && u.i > startUnit.i);
+  let start = startUnit.i;
+  while (start > 0 && ["section_heading", "heading"].includes(blocks[start - 1].kind)) start--;
+  return blocks.slice(start, endUnit?.i ?? blocks.length);
+}
+
+function lastAyah(out: string): number | null {
+  const all = [...out.matchAll(/ref="\d+:(\d+)"/g)];
+  return all.length ? Number(all[all.length - 1][1]) : null;
 }

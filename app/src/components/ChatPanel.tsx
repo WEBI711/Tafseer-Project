@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Citation, Filters, ResponseDoc } from "@/lib/types";
 import { dictationSupported, startDictation, type Dictation } from "@/lib/speech";
 import { workLabel, type RecentQuery } from "./Workspace";
+import ChatText from "./ChatText";
 
 export type Message = {
   role: "q" | "a";
@@ -26,6 +27,7 @@ type Props = {
   onAsk: (question: string) => void;
   onRefine: (filters: Filters) => void;
   onShowInReader: (docId: string) => void;
+  onCite: (ref: string) => void;
   onCollapse: () => void;
 };
 
@@ -39,6 +41,7 @@ export default function ChatPanel({
   onAsk,
   onRefine,
   onShowInReader,
+  onCite,
   onCollapse,
 }: Props) {
   const [draft, setDraft] = useState("");
@@ -155,7 +158,7 @@ export default function ChatPanel({
                     Refining the document in the reader
                   </div>
                 )}
-                {m.text && <p>{m.text}</p>}
+                {m.text && <ChatText text={m.text} onCite={onCite} />}
                 {m.streaming && <p className="empty">{m.tool ?? "Thinking…"}</p>}
                 {!m.streaming &&
                   (m.cites ?? []).slice(0, 3).map((c, ci) => (
