@@ -168,6 +168,8 @@ async function mapEvent(
  * content block, rebuilds the message text after every change, and sends only
  * the part not sent yet. Separate assistant messages get a paragraph break.
  */
+const NARRATION_MAX = 300;
+
 class TextRelay {
   private blocks = new Map<number, string>();
   private sent = "";
@@ -198,7 +200,9 @@ class TextRelay {
       this.setAll(message.content);
       this.sync();
       const text = this.joined();
-      if (text) this.finished.push(text);
+      // Short text in a message that also calls tools is narration ("Let me look…"), not answer.
+      const callsTools = message.content.some((b) => (b as { type?: string }).type === "toolCall");
+      if (text && !(callsTools && text.length < NARRATION_MAX)) this.finished.push(text);
     }
     this.startMessage();
   }
