@@ -170,6 +170,8 @@ export default function Workspace() {
     setDocs((d) => ({ ...d, [docId]: doc }));
     setView({ kind: "query", docId });
     setActive({});
+    // On phones the chat is an overlay on the reader: close it so the ayah shows.
+    if (window.innerWidth <= 1100) setRightHidden(true);
     const [surahNumber, ayah] = ref.split(/[:\-–]/);
     window.setTimeout(() => {
       document.getElementById(`ayah-${surahNumber}-${ayah}`)?.scrollIntoView({ block: "start" });
