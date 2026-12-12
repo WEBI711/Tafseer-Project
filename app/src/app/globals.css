@@ -273,6 +273,7 @@ p.pull-lead.ar-lead .ar-inline{font-size:1em;color:var(--ink-body)}
 .icon-btn.speak.on{border-color:var(--emerald-soft);color:var(--emerald);opacity:1}
 .trans-row{display:flex;gap:10px;align-items:flex-start;margin:0 0 22px}
 .trans-row .translation{margin:0;flex:1;min-width:0}
+.ayah-ref{color:var(--emerald);font-family:var(--f-ui);font-size:.72em;letter-spacing:.04em;margin-right:.5em;white-space:nowrap}
 
 /* ---------- voice: section dictation ---------- */
 .icon-btn.speak-start{margin-right:10px;vertical-align:baseline}

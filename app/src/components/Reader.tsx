@@ -295,7 +295,10 @@ function BlockView({
       return (
         <div className="trans-row" id={id} {...meta}>
           <SpeakButton text={block.text} />
-          <p className="translation">{block.text}</p>
+          <p className="translation">
+            {block.ref_label && <span className="ayah-ref">({block.ref_label})</span>}
+            {block.text}
+          </p>
         </div>
       );
     case "table":
