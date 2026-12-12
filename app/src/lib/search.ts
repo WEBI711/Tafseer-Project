@@ -127,7 +127,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
         if (t) {
           // "2:255", "2 : 204 , 205" or a bare "253" (same surah): the first ayah number.
           const ayah = Number(/(?:\d+\s*:\s*)?(\d+)/.exec(t.ref)?.[1]) || null;
-          push({ kind: "translation", text: t.text, ref_surah: t.ref_surah, ref_ayah: ayah, section_id: null });
+          push({ kind: "translation", text: t.text, ref_surah: t.ref_surah, ref_ayah: ayah, section_id: null, ref_label: t.ref || null });
         }
         for (const c of commByUnit.get(`${sec.id}:${u.ord}`) ?? []) {
           push({ kind: blockKind(c.kind), text: c.ref ? `(${c.ref}) ${c.text}` : c.text, ref_surah: null, ref_ayah: null, section_id: null });

@@ -66,6 +66,8 @@ export type DocBlock = {
   ref_ayah: number | null;
   section_id: number | null;
   recap_id?: number | null;
+  /** A translation's ayah reference as the author printed it, e.g. "2:204 , 205 and 206". */
+  ref_label?: string | null;
 };
 
 /** One source docx, as it was written. */
