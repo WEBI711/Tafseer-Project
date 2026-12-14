@@ -6,10 +6,14 @@
  * The text is the author's, so it is stored and shown unmodified — only the
  * leading Arabic is styled as Arabic (RTL, verse green) instead of body prose.
  *
+ * Ayah words the author quotes inside a paragraph (`marks`, set in the
+ * translation font in the source) are shown in the ayah type.
+ *
  * Paragraphs the author uses as labels (short lines, all-caps headings such as
  * "LAWS OF INHERITANCE (7-10)") also carry `no-drop`, because the theme's drop
  * cap is meant for prose openings and mangles a heading.
  */
+import type { ReactNode } from "react";
 import { tidy } from "@/lib/text";
 
 const LATIN_RE = /[A-Za-z]/;
@@ -22,12 +26,15 @@ export default function CommentaryText({
   id,
   dataKind,
   dataOrd,
+  marks,
 }: {
   content: string;
   className?: string;
   id?: string;
   dataKind?: string;
   dataOrd?: number;
+  /** Ayah words quoted in this paragraph; shown in the ayah type, as in the source. */
+  marks?: string[];
 }) {
   const text = tidy(content);
   const i = text.search(LATIN_RE);
@@ -40,7 +47,7 @@ export default function CommentaryText({
   if (!ARABIC_RE.test(head)) {
     return (
       <p className={classes || undefined} id={id} data-kind={dataKind} data-ord={dataOrd}>
-        {text}
+        {withMarks(text, marks)}
       </p>
     );
   }
@@ -53,7 +60,26 @@ export default function CommentaryText({
       data-ord={dataOrd}
     >
       <span className="ar-inline">{head}</span>
-      {rest}
+      {withMarks(rest, marks)}
     </p>
   );
+}
+
+// Helpers
+
+/** The text with each quoted ayah passage wrapped, found in order. */
+function withMarks(text: string, marks: string[] | undefined): ReactNode {
+  if (!marks?.length) return text;
+  const out: ReactNode[] = [];
+  let cursor = 0;
+  for (const mark of marks) {
+    const words = tidy(mark);
+    const at = text.indexOf(words, cursor);
+    if (!words || at === -1) continue;
+    if (at > cursor) out.push(text.slice(cursor, at));
+    out.push(<span className="ayah-inline" key={at}>{words}</span>);
+    cursor = at + words.length;
+  }
+  out.push(text.slice(cursor));
+  return out;
 }

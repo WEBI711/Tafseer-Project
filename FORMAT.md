@@ -91,6 +91,13 @@ Changelog v1 → v2 (from auditor reports):
   `{kind: "date_line", text}`.
 - **v7:** a CP may be an OLE-embedded docx inside the cover file; extract it
   from `word/embeddings/*.docx` and note the source in an anomaly.
+- **v8:** ayah text the author quotes inside commentary is set in the
+  translation font (Book Antiqua; commentary is Times New Roman). A commentary
+  item whose Latin letters are >= 90% in that font is `kind: ayah_quote`
+  (prose and list items only). Other items carry `marks: [{kind: "ayah", text}]`
+  — the exact quoted words, in order (words, not offsets: the app tidies
+  whitespace). Stored in `commentary_item.marks` (migration 010) and in the
+  jsonb items of `section.intro` / `recap.items`.
 
 Agreed decisions baked into this draft (unchanged):
 

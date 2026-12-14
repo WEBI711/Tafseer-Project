@@ -21,6 +21,7 @@ import sys
 import psycopg
 from dotenv import load_dotenv
 from pgvector.psycopg import register_vector
+from psycopg.types.json import Jsonb
 
 from .load import embed_texts
 
@@ -85,7 +86,10 @@ def build_search(embed: bool) -> dict:
                     (sec_id,),
                 ).fetchall():
                     items = inner.execute(
-                        "SELECT kind, text FROM commentary_item WHERE ayah_unit_id = %s ORDER BY ord",
+                        # A translation quoted from another surah (kind quote with a ref) is ayah text.
+                        """SELECT CASE WHEN kind = 'quote' AND ref IS NOT NULL THEN 'ayah_quote' ELSE kind END,
+                                  text, marks
+                           FROM commentary_item WHERE ayah_unit_id = %s ORDER BY ord""",
                         (unit_id,),
                     ).fetchall()
                     builder.unit(sec_title, arabic_lines, translation, items)
@@ -174,15 +178,15 @@ class Builder:
         if not translation:
             # Arabic-only unit (Bismillah, preamble): no ayah to attach to,
             # but its commentary is still real notes -> surah-level.
-            for kind, text in items:
-                self.insert(None, text, kind, f"Surah {self.surah_number} ({self.name}).\n{text}")
+            for kind, text, marks in items:
+                self.insert(None, text, kind, f"Surah {self.surah_number} ({self.name}).\n{text}", marks)
                 self.stats["surah_notes"] += 1
             return
         nums = ayah_numbers(translation["ref"], self.surah_number)
         text_ar = "\n".join(arabic_lines or [])
         current = [self.ayah(n, text_ar, translation["text"], sec_title) for n in nums]
         heading: str | None = None
-        for kind, text in items:
+        for kind, text, marks in items:
             marker = self.inline_marker(text, nums)
             if marker is not None:
                 # The author started the next ayah's notes inside this unit.
@@ -192,12 +196,12 @@ class Builder:
             context = self.context(current, sec_title, heading)
             if kind == "heading":
                 for aid in current:
-                    self.insert(aid, text, kind, None)
+                    self.insert(aid, text, kind, None, marks)
                     self.stats["ayah_notes"] += 1
                 heading = text
                 continue
             for aid in current:
-                self.insert(aid, text, kind, f"{context}\n{text}")
+                self.insert(aid, text, kind, f"{context}\n{text}", marks)
                 self.stats["ayah_notes"] += 1
 
     def translation_rows(self):
@@ -258,12 +262,12 @@ class Builder:
             lines.append(f"Heading: {heading}")
         return "\n".join(lines)
 
-    def insert(self, ayah_id, content, kind, embed_text):
+    def insert(self, ayah_id, content, kind, embed_text, marks=None):
         # ord = the row id: insertion order is stable because we insert in walk order.
         cid = self.cur.execute(
-            """INSERT INTO commentary (ayah_id, surah_id, content, kind, ord, source_file, juz)
-               VALUES (%s, %s, %s, %s, DEFAULT, %s, %s) RETURNING id""",
-            (ayah_id, self.sid, content, kind, self.source_file, self.juz),
+            """INSERT INTO commentary (ayah_id, surah_id, content, kind, ord, source_file, juz, marks)
+               VALUES (%s, %s, %s, %s, DEFAULT, %s, %s, %s) RETURNING id""",
+            (ayah_id, self.sid, content, kind, self.source_file, self.juz, Jsonb(marks or [])),
         ).fetchone()[0]
         if ayah_id is not None:
             self.noted.add(ayah_id)

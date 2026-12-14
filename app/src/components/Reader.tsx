@@ -97,7 +97,7 @@ export default function Reader({
 
 /* ---------------- shared commentary rendering ---------------- */
 
-type Row = { id: number; content: string; source_file: string | null };
+type Row = { id: number; content: string; source_file: string | null; kind?: string; marks?: string[] };
 
 /**
  * Consecutive passages from one file form a run. A run is only labelled when
@@ -116,7 +116,12 @@ function CommentaryRows({ rows, labelRuns }: { rows: Row[]; labelRuns?: boolean 
         <div className="run" key={ri}>
           {labelRuns && <span className="src">Source · {workLabel(run.file)}</span>}
           {run.rows.map((r, i) => (
-            <CommentaryText key={r.id || i} content={r.content} />
+            <CommentaryText
+              key={r.id || i}
+              content={r.content}
+              className={r.kind === "ayah_quote" ? "ayah-quote" : undefined}
+              marks={r.marks}
+            />
           ))}
         </div>
       ))}
@@ -288,8 +293,13 @@ function BlockView({
     case "cross_ref":
       return (
         <div className="pull" id={id} {...meta}>
-          <CommentaryText content={block.text} className="pull-lead" />
+          <CommentaryText content={block.text} className="pull-lead" marks={block.marks} />
         </div>
+      );
+    // a paragraph that is all quoted ayah text, set like a translation line
+    case "ayah_quote":
+      return (
+        <CommentaryText content={block.text} className="ayah-quote" id={id} dataKind={block.kind} dataOrd={block.ord} />
       );
     case "translation":
       return (
@@ -310,6 +320,7 @@ function BlockView({
           id={id}
           dataKind={block.kind}
           dataOrd={block.ord}
+          marks={block.marks}
         />
       );
   }

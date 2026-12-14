@@ -16,6 +16,9 @@
   /* buttons: one radius scale for every control */
   --radius-sm:6px; --radius:8px; --radius-pill:999px;
   --f-body:"Newsreader",Georgia,serif; --f-ar:"Amiri",serif; --f-ui:"Inter",sans-serif;
+  /* the ayah type: the source sets ayah text apart from the commentary (Book
+     Antiqua vs Times); the app uses El Messiri, an Arabic-inspired face */
+  --f-ayah:"El Messiri",Georgia,serif;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--f-body);
@@ -140,6 +143,8 @@ h2.section{font-size:13px;letter-spacing:.22em;text-transform:uppercase;color:va
 .commentary>p.ar-lead::first-letter,
 .commentary>:first-child:has(p.ar-lead)::first-letter,
 .commentary>p.no-drop::first-letter,
+.commentary>p.ayah-quote::first-letter,
+.commentary>:first-child:has(p.ayah-quote:first-child)::first-letter,
 .commentary>:first-child:has(p.no-drop)::first-letter{
     float:none;font-size:1em;line-height:inherit;padding:0;color:var(--emerald)}
 .src{display:block;font-family:var(--f-ui);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;
@@ -190,7 +195,7 @@ p.pull-lead.ar-lead .ar-inline{font-size:1em;color:var(--ink-body)}
 /* paragraphs carry the author's own line breaks (column sketches, verse
    groupings); keep them instead of collapsing the block into one run-on line */
 .doc p,.doc-list li,.doc-table td,.doc h1,.doc h2,.doc h3{white-space:pre-wrap}
-.doc p:not(.ar):not(.translation):not(.pull-lead){margin:0 0 18px;color:var(--ink-body)}
+.doc p:not(.ar):not(.translation):not(.pull-lead):not(.ayah-quote){margin:0 0 18px;color:var(--ink-body)}
 /* verse text and its translation keep the same 18px rhythm as prose (the
    global .ar margin applies) and the body font size, so the reading column
    does not mix 19px prose with 20px translations */
@@ -325,3 +330,10 @@ p.pull-lead.ar-lead .ar-inline{font-size:1em;color:var(--ink-body)}
   .app.left-hidden .edge.left,.app.right-hidden .edge.right{display:none}
   .wrap{padding:32px 20px 96px}
 }
+/* Ayah text — translation lines, quoted-ayah paragraphs and ayah words quoted
+   inside commentary — in its own type, as the source docs set it apart. */
+.translation,.doc .translation,.ayah-quote,.doc p.ayah-quote{font-family:var(--f-ayah);color:var(--emerald);
+  text-align:center;line-height:1.6}
+.doc .trans-row .translation{font-size:20.5px}
+.doc p.ayah-quote{margin:4px auto 22px;max-width:36em;font-size:20px}
+.ayah-inline{font-family:var(--f-ayah);color:var(--emerald);font-style:normal}
