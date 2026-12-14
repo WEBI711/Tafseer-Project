@@ -653,6 +653,61 @@ def _append_front(unit: dict, p, text: str, bold: bool):
 
 
 def _classify_item(p, text: str, bold: bool) -> dict:
+    item = _kind_item(p, text, bold)
+    marks = ayah_marks(p, text)
+    if item["kind"] in ("prose", "list_item") and _ayah_share(text, marks) >= AYAH_SHARE:
+        return {"kind": "ayah_quote", "text": text}
+    if marks:
+        item["marks"] = [{"kind": "ayah", "text": m} for m in marks]
+    return item
+
+
+# Ayah text the author quotes inside commentary is set in the font of the
+# translation lines (Book Antiqua); the commentary itself is Times New Roman.
+AYAH_FONT = "Book Antiqua"
+# A paragraph this much in the ayah font is a quoted ayah, not commentary.
+AYAH_SHARE = 0.9
+# Shorter ayah-font runs are stray formatting, not a quote.
+MIN_MARK_LETTERS = 8
+
+
+def ayah_marks(p, text: str) -> list[str]:
+    """The parts of `text` (a paragraph, or one line of it) that the author set
+    in the ayah font, verbatim and in order."""
+    segments, current = [], []
+    for r in p.runs:
+        font = r.font.name or (p.style.font.name if p.style is not None else None)
+        if font == AYAH_FONT and not is_arabic(r.text):
+            current.append(r.text)
+        elif any(c.isalpha() for c in r.text):
+            segments.append("".join(current))
+            current = []
+        else:
+            # spaces and marks such as ˹ ˺ between two ayah-font runs: the
+            # author sets the brackets in the body font inside a quote
+            current.append(r.text)
+    segments.append("".join(current))
+    marks = []
+    for seg in segments:
+        seg = clean(seg)
+        if sum(c.isalpha() for c in seg) >= MIN_MARK_LETTERS and seg in text:
+            marks.append(seg)
+    return marks
+
+
+def _ayah_share(text: str, marks: list[str]) -> float:
+    """Share of the Latin letters set in the ayah font. Arabic words inside an
+    English ayah quote are set in an Arabic font, so they are not counted."""
+    letters = _latin_letters(text)
+    marked = sum(_latin_letters(m) for m in marks)
+    return marked / letters if letters else 0.0
+
+
+def _latin_letters(text: str) -> int:
+    return sum(c.isalpha() and c.isascii() for c in text)
+
+
+def _kind_item(p, text: str, bold: bool) -> dict:
     if _label_of(text, bold) == "Lesson" or re.match(r"(?i)^Lesson\s*:", text):
         return {"kind": "lesson", "text": text}
     if re.match(r"(?i)^\s*hadith\s*:", text):

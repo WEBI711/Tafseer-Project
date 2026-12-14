@@ -48,7 +48,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
   if (!parts.length) return null;
 
   const sections = await query<{
-    part_id: number; id: number; ord: number; title: string | null; intro: { kind: string; text: string }[];
+    part_id: number; id: number; ord: number; title: string | null; intro: Item[];
   }>(
     `SELECT s.part_id, s.id, s.ord, s.title, s.intro
      FROM section s JOIN part p ON p.id = s.part_id
@@ -71,9 +71,9 @@ export async function surahView(number: number): Promise<SurahView | null> {
   );
 
   const commentary = await query<{
-    section_id: number; unit_ord: number; ord: number; kind: string; text: string; ref: string | null;
+    section_id: number; unit_ord: number; ord: number; kind: string; text: string; ref: string | null; marks: Mark[];
   }>(
-    `SELECT s.id AS section_id, u.ord AS unit_ord, ci.ord, ci.kind, ci.text, ci.ref
+    `SELECT s.id AS section_id, u.ord AS unit_ord, ci.ord, ci.kind, ci.text, ci.ref, ci.marks
      FROM commentary_item ci
      JOIN ayah_unit u ON u.id = ci.ayah_unit_id
      JOIN section s ON s.id = u.section_id
@@ -84,7 +84,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
   );
 
   const recaps = await query<{
-    part_id: number; id: number; ord: number; title: string | null; items: { kind: string; text: string }[];
+    part_id: number; id: number; ord: number; title: string | null; items: Item[];
   }>(
     `SELECT r.id, r.part_id, r.ord, r.title, r.items
      FROM recap r JOIN part p ON p.id = r.part_id
@@ -93,11 +93,11 @@ export async function surahView(number: number): Promise<SurahView | null> {
     [number],
   );
 
-  const commByUnit = new Map<string, { kind: string; text: string; ref: string | null }[]>();
+  const commByUnit = new Map<string, { kind: string; text: string; ref: string | null; marks: Mark[] }[]>();
   for (const c of commentary) {
     const key = `${c.section_id}:${c.unit_ord}`;
     const list = commByUnit.get(key) ?? [];
-    list.push({ kind: c.kind, text: c.text, ref: c.ref });
+    list.push({ kind: c.kind, text: c.text, ref: c.ref, marks: c.marks });
     commByUnit.set(key, list);
   }
   const unitsBySection = new Map<number, typeof units>();
@@ -119,7 +119,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
 
     for (const sec of sections.filter((s) => s.part_id === part.id)) {
       if (sec.title) push({ kind: "section_heading", text: sec.title, ref_surah: null, ref_ayah: null, section_id: sec.id });
-      for (const it of sec.intro ?? []) push({ kind: blockKind(it.kind), text: it.text, ref_surah: null, ref_ayah: null, section_id: null });
+      for (const it of sec.intro ?? []) push({ kind: itemKind(it), text: it.ref ? `(${it.ref}) ${it.text}` : it.text, ref_surah: null, ref_ayah: null, section_id: null, marks: markTexts(it.marks) });
       for (const u of unitsBySection.get(0) ?? []) { /* unreachable, keeps types honest */ }
       for (const u of units.filter((x) => x.section_id === sec.id)) {
         for (const a of u.arabic_lines ?? []) push({ kind: "arabic", text: a, ref_surah: null, ref_ayah: null, section_id: null });
@@ -130,7 +130,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
           push({ kind: "translation", text: t.text, ref_surah: t.ref_surah, ref_ayah: ayah, section_id: null, ref_label: t.ref || null });
         }
         for (const c of commByUnit.get(`${sec.id}:${u.ord}`) ?? []) {
-          push({ kind: blockKind(c.kind), text: c.ref ? `(${c.ref}) ${c.text}` : c.text, ref_surah: null, ref_ayah: null, section_id: null });
+          push({ kind: itemKind(c), text: c.ref ? `(${c.ref}) ${c.text}` : c.text, ref_surah: null, ref_ayah: null, section_id: null, marks: markTexts(c.marks) });
         }
       }
     }
@@ -138,7 +138,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
       // The recap id anchors the block so the Explorer's takeaways entry can
       // scroll straight to it.
       if (r.title) push({ kind: "heading", text: r.title, ref_surah: null, ref_ayah: null, section_id: null, recap_id: r.id });
-      for (const it of r.items ?? []) push({ kind: blockKind(it.kind), text: it.text, ref_surah: null, ref_ayah: null, section_id: null });
+      for (const it of r.items ?? []) push({ kind: blockKind(it.kind), text: it.text, ref_surah: null, ref_ayah: null, section_id: null, marks: markTexts(it.marks) });
     }
     return { source_file: part.source_file, juz: part.juz, blocks };
   });
@@ -153,8 +153,23 @@ export async function surahView(number: number): Promise<SurahView | null> {
  * else falls back to prose.
  */
 const BLOCK_KINDS: DocBlock["kind"][] = [
-  "heading", "list_item", "arabic", "translation", "lesson", "hadith", "cross_ref", "quote",
+  "heading", "list_item", "arabic", "translation", "lesson", "hadith", "cross_ref", "quote", "ayah_quote",
 ];
+
+/** A commentary item as stored in jsonb (section intro, recap items). */
+type Item = { kind: string; text: string; ref?: string | null; marks?: Mark[] };
+type Mark = { kind: string; text: string };
+
+/** The quoted ayah words of an item's marks. */
+function markTexts(marks: Mark[] | null | undefined): string[] | undefined {
+  const texts = (marks ?? []).filter((m) => m.kind === "ayah").map((m) => m.text);
+  return texts.length ? texts : undefined;
+}
+
+/** An ayah translation quoted from another surah carries its ref: it is ayah text, set like a translation. */
+function itemKind(item: { kind: string; ref?: string | null }): DocBlock["kind"] {
+  return item.kind === "quote" && item.ref ? "ayah_quote" : blockKind(item.kind);
+}
 
 function blockKind(kind: string): DocBlock["kind"] {
   return (BLOCK_KINDS as string[]).includes(kind) ? (kind as DocBlock["kind"]) : "prose";
@@ -163,6 +178,7 @@ function blockKind(kind: string): DocBlock["kind"] {
 type Hit = {
   content: string;
   kind?: string;
+  marks?: Mark[];
   source_file: string | null;
   cjuz: number | null;
   ayah_number: number | null;
@@ -181,7 +197,7 @@ export async function retrieve(
 ): Promise<Hit[]> {
   const vec = `[${(await embed(text)).join(",")}]`;
   const rows = await query<Omit<Hit, "score"> & { vsim: number; krank: number }>(
-    `SELECT c.content, c.kind, c.source_file, c.juz AS cjuz,
+    `SELECT c.content, c.kind, c.marks, c.source_file, c.juz AS cjuz,
             a.number AS ayah_number, s.number AS surah_number, s.name_en,
             a.section_title,
             a.text_ar, a.translation,
@@ -281,7 +297,7 @@ export function groupIntoDoc(
     // Ayat without notes are searchable through their translation row; the
     // translation already shows on the ayah, so it is not repeated as a note.
     if (r.kind !== "translation") {
-      hit.commentary.push({ content: r.content, source_file: r.source_file, score: r.score });
+      hit.commentary.push({ content: r.content, source_file: r.source_file, score: r.score, kind: r.kind, marks: markTexts(r.marks) });
     }
   }
 
@@ -360,7 +376,7 @@ async function directHits(ranges: AyahRange[], filters: Filters): Promise<Hit[]>
   const out: Hit[] = [];
   for (const r of ranges) {
     if (filters.surah && filters.surah !== r.surah) continue;
-    const select = `SELECT c.content, c.kind, c.source_file, c.juz AS cjuz,
+    const select = `SELECT c.content, c.kind, c.marks, c.source_file, c.juz AS cjuz,
             a.number AS ayah_number, s.number AS surah_number, s.name_en,
             a.section_title, a.text_ar, a.translation, 1::float AS score
      FROM commentary c
@@ -399,7 +415,7 @@ export async function buildDoc(
     return `(s.number = $${i - 1} AND a.number = $${i})`;
   });
   const rows = await query<Omit<Hit, "score" | "ayah_number"> & { ayah_number: number }>(
-    `SELECT c.content, c.kind, c.source_file, c.juz AS cjuz,
+    `SELECT c.content, c.kind, c.marks, c.source_file, c.juz AS cjuz,
             a.number AS ayah_number, s.number AS surah_number, s.name_en,
             a.section_title, a.text_ar, a.translation
      FROM commentary c

@@ -60,7 +60,8 @@ export type DocBlock = {
     | "lesson"
     | "hadith"
     | "cross_ref"
-    | "quote";
+    | "quote"
+    | "ayah_quote";
   text: string;
   ref_surah: number | null;
   ref_ayah: number | null;
@@ -68,6 +69,8 @@ export type DocBlock = {
   recap_id?: number | null;
   /** A translation's ayah reference as the author printed it, e.g. "2:204 , 205 and 206". */
   ref_label?: string | null;
+  /** Ayah words the author quotes inside this paragraph, verbatim and in order. */
+  marks?: string[];
 };
 
 /** One source docx, as it was written. */
@@ -95,7 +98,7 @@ export type AyahBlock = {
   translation: string | null;
   score: number;
   section_title: string | null;
-  commentary: { content: string; source_file: string | null; score: number }[];
+  commentary: { content: string; source_file: string | null; score: number; kind?: string; marks?: string[] }[];
 };
 
 export type ResponseGroup = {
