@@ -63,6 +63,10 @@ How to work:
 - Search before you answer any question about the content. A named ayah or reference comes back first.
 - Use surah_overview for "what is this surah about", to find where a story or theme sits (its section
   and ayah range), and to suggest related passages. It also has the author's key takeaways.
+- Use find_phrase when the user asks where, how often, or in how many places the commentary says a
+  phrase or formula (for example "Iman + Good Deeds = Success"). It lists every match; search_corpus
+  only ranks the closest passages. Try a second wording ("righteous deeds") if the author varies it.
+  Report the count it gives, and do not claim a smaller number of places.
 - Use get_surah with from_ayah and to_ayah to read a passage in full. Do this for stories and for any
   passage whose surah and ayat you know, instead of searching again and again.
 - Do not narrate tool use. Write nothing before a tool call; the user already sees a progress line.
@@ -129,6 +133,29 @@ const searchCorpusTool = defineTool({
     }
     await remember(api, context, out);
     return { content: [{ type: "text", text: out.trim() }] };
+  },
+});
+
+const findPhraseTool = defineTool({
+  name: "find_phrase",
+  description:
+    "List EVERY commentary passage that contains a phrase, in surah order, with a short snippet. " +
+    "Matching ignores case and punctuation, and allows up to 3 extra words between the phrase words. " +
+    "Use it to find all mentions of a recurring formula or theme.",
+  parameters: Type.Object({
+    phrase: Type.String({ description: "The words to find, e.g. 'Iman + Good Deeds = Success'" }),
+  }),
+  replay: "safe",
+  execute: async (args, api, context) => {
+    const words = args.phrase.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    if (!words.length) return { content: [{ type: "text", text: "Give at least one word to find." }] };
+    const matches = await phraseMatches(words);
+    if (!matches.length) {
+      return { content: [{ type: "text", text: `No passage contains "${args.phrase}". Try other wording.` }] };
+    }
+    const out = formatPhraseMatches(matches, phraseRegex(words));
+    await remember(api, context, out);
+    return { content: [{ type: "text", text: out }] };
   },
 });
 
@@ -273,7 +300,7 @@ const renderResultsTool = defineTool({
 export const Tafseer: Extension = defineExtension({
   name: "tafseer",
   sections: [section("tafseer", SYSTEM_PROMPT, { tag: false })],
-  tools: [searchCorpusTool, surahOverviewTool, getSurahTool, renderResultsTool, checkAnswerTool],
+  tools: [searchCorpusTool, findPhraseTool, surahOverviewTool, getSurahTool, renderResultsTool, checkAnswerTool],
 });
 
 
@@ -354,6 +381,54 @@ async function remember(api: ToolExecutionApi, context: Context, out: string) {
     const doc = await tx.doc(Evidence, api.conversationId);
     doc.refs = [...new Set([...doc.refs, ...refs])];
   }, context);
+}
+
+type PhraseMatch = { surah_number: number; name_en: string; ayah_number: number | null; content: string };
+
+/** Words in order, separated by punctuation and at most 3 other words. Words are [a-z0-9] only. */
+function phraseRegex(words: string[]): string {
+  return words.join("\\W+(?:\\w+\\W+){0,3}");
+}
+
+async function phraseMatches(words: string[]): Promise<PhraseMatch[]> {
+  return query<PhraseMatch>(
+    `SELECT DISTINCT s.number AS surah_number, s.name_en, a.number AS ayah_number, c.content
+     FROM commentary c
+     JOIN surah s ON s.id = c.surah_id
+     LEFT JOIN ayah a ON a.id = c.ayah_id
+     WHERE c.kind <> 'translation' AND c.content ~* $1
+     ORDER BY s.number, a.number NULLS FIRST`,
+    [phraseRegex(words)],
+  );
+}
+
+/** One line per ayah (or surah note): ref, surah name, snippet around the first match. */
+function formatPhraseMatches(matches: PhraseMatch[], regex: string): string {
+  const byRef = new Map<string, PhraseMatch>();
+  for (const m of matches) {
+    const ref = m.ayah_number !== null ? `${m.surah_number}:${m.ayah_number}` : `Surah ${m.surah_number} (surah note)`;
+    if (!byRef.has(ref)) byRef.set(ref, m);
+  }
+  const surahs = new Set(matches.map((m) => m.surah_number)).size;
+  let out = `${matches.length} passages match, at ${byRef.size} places in ${surahs} surahs:\n`;
+  const pattern = new RegExp(regex, "i");
+  for (const [ref, m] of byRef) {
+    const line = `[${ref} · ${m.name_en}] ${snippet(m.content, pattern)}\n`;
+    if (out.length + line.length > MAX_OUTPUT_CHARS) {
+      const rest = [...byRef.keys()].slice([...byRef.keys()].indexOf(ref));
+      return out + `[no room for snippets; the other places are: ${rest.join(", ")}]`;
+    }
+    out += line;
+  }
+  return out.trim();
+}
+
+function snippet(content: string, pattern: RegExp): string {
+  const hit = pattern.exec(content);
+  const at = hit?.index ?? 0;
+  const start = Math.max(0, at - 60);
+  const end = Math.min(content.length, at + (hit?.[0].length ?? 0) + 60);
+  return `${start > 0 ? "…" : ""}${content.slice(start, end).replace(/\s+/g, " ")}${end < content.length ? "…" : ""}`;
 }
 
 /** Which of the refs have an ayah row in the search layer. */
