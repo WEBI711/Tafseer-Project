@@ -16,10 +16,9 @@
   /* buttons: one radius scale for every control */
   --radius-sm:6px; --radius:8px; --radius-pill:999px;
   --f-body:"Newsreader",Georgia,serif; --f-ar:"Amiri",serif; --f-ui:"Inter",sans-serif;
-  /* the ayah type: the source sets every ayah translation in Book Antiqua (a
-     Palatino design) and the commentary in Times; EB Garamond where no
-     Palatino is installed (Android, Linux) */
-  --f-ayah:"Palatino Linotype","Book Antiqua",Palatino,"URW Palladio L","EB Garamond",Georgia,serif;
+  /* the ayah type: the source sets ayah text apart from the commentary (Book
+     Antiqua vs Times); the app uses El Messiri, an Arabic-inspired face */
+  --f-ayah:"El Messiri",Georgia,serif;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--f-body);
@@ -333,8 +332,8 @@ p.pull-lead.ar-lead .ar-inline{font-size:1em;color:var(--ink-body)}
 }
 /* Ayah text — translation lines, quoted-ayah paragraphs and ayah words quoted
    inside commentary — in its own type, as the source docs set it apart. */
-.translation,.doc .translation,.ayah-quote,.doc p.ayah-quote{font-family:var(--f-ayah);color:var(--ink);
-  text-align:center;line-height:1.65;letter-spacing:.005em}
-.doc p.ayah-quote{margin:4px auto 22px;max-width:36em;font-size:18.5px}
-.ayah-inline{font-family:var(--f-ayah);color:var(--ink);font-style:normal}
-.pull .ayah-inline{font-size:.95em}
+.translation,.doc .translation,.ayah-quote,.doc p.ayah-quote{font-family:var(--f-ayah);color:var(--emerald);
+  text-align:center;line-height:1.6}
+.doc .trans-row .translation{font-size:20.5px}
+.doc p.ayah-quote{margin:4px auto 22px;max-width:36em;font-size:20px}
+.ayah-inline{font-family:var(--f-ayah);color:var(--emerald);font-style:normal}
