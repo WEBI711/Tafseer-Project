@@ -123,10 +123,7 @@ h2.section{font-size:13px;letter-spacing:.22em;text-transform:uppercase;color:va
 .ayah-n{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;
         border:1px solid var(--emerald-soft);border-radius:50%;font-size:13px;color:var(--emerald);
         margin-right:12px;flex:none;font-variant-numeric:tabular-nums;font-family:var(--f-ui)}
-.ar{font-family:var(--f-ar);font-size:32px;line-height:2.1;direction:rtl;text-align:right;margin:16px 0;color:var(--emerald)}
-/* Arabic that opens the document before the surah header (the bismillah) is
-   set centred, unlike the right-aligned verse text that follows */
-.ar-open{text-align:center}
+.ar{font-family:var(--f-ar);font-size:32px;line-height:2.1;direction:rtl;text-align:center;margin:16px 0;color:var(--emerald)}
 .translation{font-size:20px;margin:0 0 22px}
 .commentary p{margin:0 0 18px;color:var(--ink-body)}
 .commentary>:first-child::first-letter{float:left;font-family:var(--f-ar);font-size:58px;line-height:.86;
@@ -183,6 +180,20 @@ p.pull-lead.ar-lead .ar-inline{font-size:1em;color:var(--ink-body)}
          font-family:var(--f-ui);font-size:10.5px;letter-spacing:.3em;text-transform:uppercase;
          color:var(--emerald);font-weight:600}
 .doc:first-child .doc-juz{margin-top:0}
+/* juz cover page: centred like the CP docx, set apart from the surah text below */
+.juz-cover{text-align:center;margin:0 0 72px;padding:40px 20px 32px;
+           border-top:1px solid var(--emerald-soft);border-bottom:1px solid var(--emerald-soft);
+           background:linear-gradient(to bottom,var(--emerald-tint),transparent)}
+.jc-title{font-family:var(--f-ui);font-size:13px;letter-spacing:.3em;text-transform:uppercase;
+          color:var(--emerald);font-weight:600}
+.jc-ar{font-family:var(--f-ar);font-size:44px;line-height:1.8;color:var(--emerald);margin-top:12px}
+.jc-translit{font-style:italic;font-size:19px;color:var(--ink-body)}
+.jc-meaning{font-size:17px;color:var(--ink-soft);margin-top:4px}
+.jc-surahs{list-style:none;padding:0;margin:28px 0 0;font-size:18px;color:var(--ink-body)}
+.jc-surahs li{margin:0 0 10px}
+.jc-range{display:block;font-family:var(--f-ui);font-size:12px;letter-spacing:.06em;color:var(--ink-faint)}
+.jc-credits{margin-top:32px;font-family:var(--f-ui);font-size:12.5px;line-height:1.7;color:var(--ink-soft)}
+.juz-cover ~ .doc-juz{margin-top:0}
 .doc-surah{font-weight:400;font-size:clamp(34px,4.6vw,50px);line-height:1.08;letter-spacing:-.015em;
            margin:0 0 30px;padding-bottom:22px;border-bottom:1px solid var(--rule)}
 .doc-heading{font-size:15.5px;font-weight:600;letter-spacing:.04em;margin:44px 0 12px;color:var(--ink)}

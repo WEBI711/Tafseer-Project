@@ -8,6 +8,7 @@ import type {
   Citation,
   DocBlock,
   Filters,
+  JuzCover,
   ResponseDoc,
   ResponseGroup,
   SurahView,
@@ -37,15 +38,26 @@ export async function surahView(number: number): Promise<SurahView | null> {
     id: number; source_file: string; juz: number; surah_number: number;
     name_en: string; bismillah: string | null; chunk_marker: string | null;
     from_ayah: number; to_ayah: number;
+    section_index: { header: string | null; titles: string[] } | null;
+    opens_juz: boolean;
   };
   const parts = await query<PartRow>(
     `SELECT p.id, p.source_file, j.number AS juz, p.surah_number, p.name_en,
-            p.bismillah, p.chunk_marker, p.from_ayah, p.to_ayah
+            p.bismillah, p.chunk_marker, p.from_ayah, p.to_ayah, p.section_index,
+            p.ord = (SELECT min(ord) FROM part WHERE juz_id = p.juz_id) AS opens_juz
      FROM part p JOIN juz j ON j.id = p.juz_id
      WHERE p.surah_number = $1 ORDER BY j.number, p.ord`,
     [number],
   );
   if (!parts.length) return null;
+
+  const frontMatter = await query<{ part_id: number; label: string | null; text: string | null }>(
+    `SELECT f.part_id, f.label, f.text
+     FROM front_matter_unit f JOIN part p ON p.id = f.part_id
+     WHERE p.surah_number = $1 ORDER BY f.part_id, f.ord`,
+    [number],
+  );
+  const covers = await juzCovers(parts.filter((p) => p.opens_juz).map((p) => p.juz));
 
   const sections = await query<{
     part_id: number; id: number; ord: number; title: string | null; intro: Item[];
@@ -117,6 +129,17 @@ export async function surahView(number: number): Promise<SurahView | null> {
     if (part.chunk_marker) push({ kind: "prose", text: part.chunk_marker, ref_surah: null, ref_ayah: null, section_id: null });
     push({ kind: "prose", text: `Ayat ${part.from_ayah}–${part.to_ayah}`, ref_surah: null, ref_ayah: null, section_id: null });
 
+    // Name / Period of Revelation / Subject and Topics, as the Word doc sets them under the surah title
+    for (const f of frontMatter.filter((f) => f.part_id === part.id)) {
+      if (f.label) push({ kind: "heading", text: f.label, ref_surah: null, ref_ayah: null, section_id: null });
+      if (f.text) push({ kind: "prose", text: f.text, ref_surah: null, ref_ayah: null, section_id: null });
+    }
+    const index = part.section_index;
+    if (index?.titles?.length) {
+      push({ kind: "heading", text: index.header ?? "Introduction to the sections", ref_surah: null, ref_ayah: null, section_id: null });
+      for (const title of index.titles) push({ kind: "list_item", text: title, ref_surah: null, ref_ayah: null, section_id: null });
+    }
+
     for (const sec of sections.filter((s) => s.part_id === part.id)) {
       if (sec.title) push({ kind: "section_heading", text: sec.title, ref_surah: null, ref_ayah: null, section_id: sec.id });
       for (const it of sec.intro ?? []) push({ kind: itemKind(it), text: it.ref ? `(${it.ref}) ${it.text}` : it.text, ref_surah: null, ref_ayah: null, section_id: null, marks: markTexts(it.marks) });
@@ -140,7 +163,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
       if (r.title) push({ kind: "heading", text: r.title, ref_surah: null, ref_ayah: null, section_id: null, recap_id: r.id });
       for (const it of r.items ?? []) push({ kind: blockKind(it.kind), text: it.text, ref_surah: null, ref_ayah: null, section_id: null, marks: markTexts(it.marks) });
     }
-    return { source_file: part.source_file, juz: part.juz, blocks };
+    return { source_file: part.source_file, juz: part.juz, blocks, cover: part.opens_juz ? covers.get(part.juz) ?? null : null };
   });
 
   const first = parts[0];
@@ -166,13 +189,67 @@ function markTexts(marks: Mark[] | null | undefined): string[] | undefined {
   return texts.length ? texts : undefined;
 }
 
-/** An ayah translation quoted from another surah carries its ref: it is ayah text, set like a translation. */
-function itemKind(item: { kind: string; ref?: string | null }): DocBlock["kind"] {
-  return item.kind === "quote" && item.ref ? "ayah_quote" : blockKind(item.kind);
+/**
+ * An ayah translation quoted from another surah carries its ref: it is ayah
+ * text, set like a translation. A "quote" with no Latin letters is the next
+ * ayah's Arabic, filed as a quote by the parser: it is set like verse text.
+ */
+function itemKind(item: { kind: string; text?: string; ref?: string | null }): DocBlock["kind"] {
+  if (item.kind === "quote" && item.ref) return "ayah_quote";
+  if (item.kind === "quote" && item.text && !/[A-Za-z]/.test(item.text)) return "arabic";
+  return blockKind(item.kind);
 }
 
 function blockKind(kind: string): DocBlock["kind"] {
   return (BLOCK_KINDS as string[]).includes(kind) ? (kind as DocBlock["kind"]) : "prose";
+}
+
+/** Cover pages of the given juz, keyed by juz number. */
+async function juzCovers(juzNumbers: number[]): Promise<Map<number, JuzCover>> {
+  const covers = new Map<number, JuzCover>();
+  if (!juzNumbers.length) return covers;
+  const rows = await query<{
+    id: number; number: number; arabic_header: string | null; translit: string | null;
+    meaning: string | null; credits: string | null; cp_text: string;
+  }>(
+    `SELECT id, number, arabic_header, cp_header_lines->>1 AS translit,
+            arabic_header_meaning AS meaning, credits, cp_text
+     FROM juz WHERE number = ANY($1)`,
+    [juzNumbers],
+  );
+  const coverage = await query<{ juz_id: number; surah_number: number; name_en: string; from_ayah: number; to_ayah: number }>(
+    `SELECT juz_id, surah_number, name_en, from_ayah, to_ayah
+     FROM juz_coverage WHERE juz_id = ANY($1) ORDER BY surah_number, from_ayah`,
+    [rows.map((r) => r.id)],
+  );
+  for (const r of rows) {
+    covers.set(r.number, {
+      juz: r.number,
+      arabic: r.arabic_header,
+      translit: r.translit,
+      meaning: r.meaning,
+      surahs: coverage
+        .filter((c) => c.juz_id === r.id)
+        .map((c) => ({ number: c.surah_number, name_en: c.name_en, from_ayah: c.from_ayah, to_ayah: c.to_ayah })),
+      credits: coverCredits(r.cp_text, r.credits),
+    });
+  }
+  return covers;
+}
+
+/**
+ * The cover's credit lines. The parsed credits column drops the "Student…"
+ * line and the feedback email, so read them from the cover text when it has
+ * them: from "Curated by" to the email line.
+ */
+function coverCredits(cpText: string, credits: string | null): string[] {
+  const lines = cpText.split("\n").map((l) => l.trim()).filter(Boolean);
+  const start = lines.findIndex((l) => l.startsWith("Curated by"));
+  if (start >= 0) {
+    const end = lines.findIndex((l, i) => i >= start && l.includes("@"));
+    return lines.slice(start, end >= 0 ? end + 1 : start + 4);
+  }
+  return (credits ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
 }
 
 type Hit = {

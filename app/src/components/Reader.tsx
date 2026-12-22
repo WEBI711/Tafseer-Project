@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
-import type { DocBlock, DocView, ResponseDoc, SurahView, TreeSurah } from "@/lib/types";
+import type { DocBlock, DocView, JuzCover, ResponseDoc, SurahView, TreeSurah } from "@/lib/types";
 import {
   speakableText,
   speakSupported,
@@ -149,6 +149,7 @@ function SurahDocument({ surah }: { surah: SurahView }) {
     <>
       {surah.documents.map((doc, i) => (
         <section className="doc" key={doc.source_file} id={`doc-${i}`}>
+          {doc.cover && <JuzCoverPage cover={doc.cover} />}
           {/* app chrome, not document text: keep attribution when a surah is
               covered by more than one source file */}
           {multi && <div className="doc-source">Source · {workLabel(doc.source_file)}</div>}
@@ -170,9 +171,6 @@ function DocumentBody({
 }) {
   const out: React.ReactNode[] = [];
   let list: DocBlock[] = [];
-  // Arabic before the surah header is the document's opening (the bismillah):
-  // it is set centred, not like the right-aligned verse text that follows.
-  let surahOpened = false;
 
   const flushList = () => {
     if (list.length === 0) return;
@@ -195,12 +193,7 @@ function DocumentBody({
     }
     flushList();
     const blockView = (
-      <BlockView
-        block={b}
-        opening={b.kind === "arabic" && !surahOpened}
-        docIndex={docIndex}
-        key={b.ord}
-      />
+      <BlockView block={b} docIndex={docIndex} key={b.ord} />
     );
     // Tables store a JSON grid — raw-text editing would corrupt them, so only
     // the plain text blocks get the inline editor.
@@ -213,7 +206,6 @@ function DocumentBody({
         blockView
       ),
     );
-    if (b.kind === "surah_header") surahOpened = true;
     // section headings take the demo's ornamental rule underneath
     if (b.kind === "section_heading") {
       out.push(
@@ -227,15 +219,7 @@ function DocumentBody({
   return <>{out}</>;
 }
 
-function BlockView({
-  block,
-  opening = false,
-  docIndex,
-}: {
-  block: DocBlock;
-  opening?: boolean;
-  docIndex: number;
-}) {
+function BlockView({ block, docIndex }: { block: DocBlock; docIndex: number }) {
   const sectionAnchor = block.section_id ? `sec-${block.section_id}` : undefined;
   const recapAnchor = block.recap_id ? `recap-${block.recap_id}` : undefined;
   const ayahAnchor =
@@ -275,7 +259,7 @@ function BlockView({
       );
     case "arabic":
       return (
-        <p className={opening ? "ar ar-open" : "ar"} dir="rtl" id={id} {...meta}>
+        <p className="ar" dir="rtl" id={id} {...meta}>
           {block.text}
         </p>
       );
@@ -725,4 +709,37 @@ function sectionsFromDoc(blocks: DocBlock[], docIndex: number): SpeechSection[] 
     firstOrd: s.blocks[0].ord,
     blocks: s.blocks.map((b) => ({ ord: b.ord, text: speakableText(b), lang: speechLang(b.kind) })),
   }));
+}
+
+/* ---------------- juz cover page ---------------- */
+
+/** The juz cover page as the "CP" docx sets it: title, Arabic opener, surahs covered, credits. */
+function JuzCoverPage({ cover }: { cover: JuzCover }) {
+  return (
+    <div className="juz-cover">
+      <div className="jc-title">Juz {cover.juz}</div>
+      {cover.arabic && <div className="jc-ar" dir="rtl">{cover.arabic}</div>}
+      {cover.translit && <div className="jc-translit">{cover.translit}</div>}
+      {cover.meaning && <div className="jc-meaning">{cover.meaning}</div>}
+      {cover.surahs.length > 0 && (
+        <ul className="jc-surahs">
+          {cover.surahs.map((s) => (
+            <li key={`${s.number}-${s.from_ayah}`}>
+              Surah {s.number} – {s.name_en}
+              <span className="jc-range">
+                ({s.number}:{s.from_ayah} till {s.number}:{s.to_ayah})
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {cover.credits.length > 0 && (
+        <div className="jc-credits">
+          {cover.credits.map((line, i) => (
+            <div key={i}>{line}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

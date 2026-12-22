@@ -78,6 +78,18 @@ export type DocDocument = {
   source_file: string;
   juz: number | null;
   blocks: DocBlock[];
+  /** The juz cover page, on the document that opens its juz. */
+  cover?: JuzCover | null;
+};
+
+/** A juz cover page (the "CP" docx): title, Arabic opener, surahs covered, credits. */
+export type JuzCover = {
+  juz: number;
+  arabic: string | null;
+  translit: string | null;
+  meaning: string | null;
+  surahs: { number: number; name_en: string; from_ayah: number; to_ayah: number }[];
+  credits: string[];
 };
 
 /**
