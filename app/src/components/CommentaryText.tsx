@@ -7,7 +7,8 @@
  * leading Arabic is styled as Arabic (RTL, verse green) instead of body prose.
  *
  * Ayah words the author quotes inside a paragraph (`marks`, set in the
- * translation font in the source) are shown in the ayah type.
+ * translation font in the source) are shown in the ayah type. Words the author
+ * underlines for emphasis (`underlines`) stay underlined.
  *
  * Paragraphs the author uses as labels (short lines, all-caps headings such as
  * "LAWS OF INHERITANCE (7-10)") also carry `no-drop`, because the theme's drop
@@ -27,6 +28,7 @@ export default function CommentaryText({
   dataKind,
   dataOrd,
   marks,
+  underlines,
 }: {
   content: string;
   className?: string;
@@ -35,6 +37,8 @@ export default function CommentaryText({
   dataOrd?: number;
   /** Ayah words quoted in this paragraph; shown in the ayah type, as in the source. */
   marks?: string[];
+  /** Words underlined in the source for emphasis. */
+  underlines?: string[];
 }) {
   const text = tidy(content);
   const i = text.search(LATIN_RE);
@@ -47,7 +51,7 @@ export default function CommentaryText({
   if (!ARABIC_RE.test(head)) {
     return (
       <p className={classes || undefined} id={id} data-kind={dataKind} data-ord={dataOrd}>
-        {withMarks(text, marks)}
+        {withMarks(text, marks, underlines)}
       </p>
     );
   }
@@ -60,26 +64,49 @@ export default function CommentaryText({
       data-ord={dataOrd}
     >
       <span className="ar-inline">{head}</span>
-      {withMarks(rest, marks)}
+      {withMarks(rest, marks, underlines)}
     </p>
   );
 }
 
 // Helpers
 
-/** The text with each quoted ayah passage wrapped, found in order. */
-function withMarks(text: string, marks: string[] | undefined): ReactNode {
-  if (!marks?.length) return text;
+/** The text with each quoted ayah passage and underlined stretch wrapped. */
+function withMarks(text: string, marks: string[] | undefined, underlines: string[] | undefined): ReactNode {
+  const spans = [...findSpans(text, marks, "ayah"), ...findSpans(text, underlines, "underline")]
+    .sort((a, b) => a.start - b.start);
+  if (!spans.length) return text;
   const out: ReactNode[] = [];
   let cursor = 0;
-  for (const mark of marks) {
-    const words = tidy(mark);
-    const at = text.indexOf(words, cursor);
-    if (!words || at === -1) continue;
-    if (at > cursor) out.push(text.slice(cursor, at));
-    out.push(<span className="ayah-inline" key={at}>{words}</span>);
-    cursor = at + words.length;
+  for (const span of spans) {
+    if (span.start < cursor) continue; // overlaps the span before it
+    if (span.start > cursor) out.push(text.slice(cursor, span.start));
+    const words = text.slice(span.start, span.end);
+    out.push(
+      span.kind === "ayah" ? (
+        <span className="ayah-inline" key={span.start}>{words}</span>
+      ) : (
+        <u key={span.start}>{words}</u>
+      ),
+    );
+    cursor = span.end;
   }
   out.push(text.slice(cursor));
   return out;
+}
+
+type Span = { start: number; end: number; kind: "ayah" | "underline" };
+
+/** Where each mark sits in the text, found in order. Marks not found are skipped. */
+function findSpans(text: string, marks: string[] | undefined, kind: Span["kind"]): Span[] {
+  const spans: Span[] = [];
+  let cursor = 0;
+  for (const mark of marks ?? []) {
+    const words = tidy(mark);
+    const at = words ? text.indexOf(words, cursor) : -1;
+    if (at === -1) continue;
+    spans.push({ start: at, end: at + words.length, kind });
+    cursor = at + words.length;
+  }
+  return spans;
 }

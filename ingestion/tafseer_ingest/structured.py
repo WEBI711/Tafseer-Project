@@ -10,18 +10,22 @@ parser must reproduce; check_samples.py diffs the two.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
 from pathlib import Path
 
 from docx import Document
+from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from .parse import is_arabic, clean  # shared text helpers
 
 ARCHIVE_DIR = Path(__file__).resolve().parents[2] / "source" / "Archive"
+# Images embedded in the docx are written here; the app serves them as /doc-images/<file>.
+IMAGE_DIR = Path(__file__).resolve().parents[2] / "app" / "public" / "doc-images"
 
 JUZ_NUM_RE = re.compile(r"(?i)juz\s*(\d+)")
 SURAH_HEADING_RE = re.compile(r"^(?:SURAH\s*(\d+)|(\d{1,3})\s+SURAH)\s*[–—-]*\s*(\S.*)")
@@ -406,13 +410,26 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
             recaps.append(recap)
         recap = None
 
-    for p in items:
+    def place(item: dict):
+        """A table or image goes where the text around it goes."""
+        if in_recap and recap is not None:
+            recap["items"].append(item)
+        elif unit is not None:
+            unit["commentary"].append(item)
+        elif section is not None:
+            section["intro"].append(item)
+        elif front:
+            front[-1]["items"].append(item)
+        else:
+            part["extras"].append(item)
+
+    for idx, p in enumerate(items):
         if isinstance(p, Table):
-            target = recap if in_recap else None
-            item = {"kind": "table", "text": clean(str(p))}
-            (target["extras"] if target else part["extras"]).append(item)
+            place({"kind": "table", "text": table_grid(p)})
             continue
 
+        for src in save_images(p):
+            place({"kind": "image", "text": src})
         text = clean(p.text)
         if not text:
             continue
@@ -528,7 +545,11 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
         tr = parse_translation_line(text, part["surah_number"])
         if tr:
             same_surah = tr["ref_surah"] in (None, part["surah_number"])
-            if same_surah:
+            if same_surah and unit is not None and unit["arabic_lines"] \
+                    and not unit["translation"] and not unit["commentary"]:
+                # the ayah's Arabic came first: its translation joins that unit
+                unit["translation"] = tr
+            elif same_surah:
                 # a same-surah translation always opens a new unit — this is
                 # how translation-only ayat chain (and repeats stay in order)
                 close_unit()
@@ -560,7 +581,8 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
                 unit["arabic_lines"] = [l.strip() for l in embedded[0] if l.strip()]
                 unit["translation"] = embedded[1]
                 continue
-            if unit is not None and (unit["commentary"] or unit["translation"]):
+            if (unit is not None and (unit["commentary"] or unit["translation"])
+                    and not opens_ayah(items, idx, part["surah_number"])):
                 # mid-unit requote: commentary kind quote (rule 8)
                 unit["commentary"].append({"kind": "quote", "text": text})
             else:
@@ -656,9 +678,14 @@ def _classify_item(p, text: str, bold: bool) -> dict:
     item = _kind_item(p, text, bold)
     marks = ayah_marks(p, text)
     if item["kind"] in ("prose", "list_item") and _ayah_share(text, marks) >= AYAH_SHARE:
-        return {"kind": "ayah_quote", "text": text}
-    if marks:
-        item["marks"] = [{"kind": "ayah", "text": m} for m in marks]
+        item = {"kind": "ayah_quote", "text": text}
+        marks = []
+    all_marks = [{"kind": "ayah", "text": m} for m in marks]
+    all_marks += [{"kind": "underline", "text": u} for u in underline_marks(p, text)]
+    if all_marks:
+        item["marks"] = all_marks
+    if is_bordered(p):
+        item["boxed"] = True
     return item
 
 
@@ -866,3 +893,83 @@ def parse_archive(out_dir: Path):
         out.write_text(json.dumps(inst, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"{out.name}: {inst['coverage_check']['result']} "
               f"({len(inst['parts'])} parts)")
+
+
+# Helpers
+
+def opens_ayah(items: list, idx: int, surah_number: int | None) -> bool:
+    """True when the Arabic paragraph at `idx` (plus any Arabic paragraphs
+    right after it) is followed by a same-surah translation line: it is the
+    next ayah's Arabic, not a requote inside the current ayah's commentary."""
+    for p in items[idx + 1:]:
+        if isinstance(p, Table):
+            return False
+        text = clean(p.text)
+        if not text or is_arabic(text):
+            continue
+        tr = parse_translation_line(text, surah_number)
+        return bool(tr and tr["ref_surah"] in (None, surah_number))
+    return False
+
+
+def table_grid(table: Table) -> str:
+    """The table as a JSON grid of cell texts, one list per row. A merged cell
+    appears once, not once per grid column it spans."""
+    rows = []
+    for row in table.rows:
+        cells, seen = [], set()
+        for cell in row.cells:
+            if id(cell._tc) in seen:
+                continue
+            seen.add(id(cell._tc))
+            cells.append(clean(cell.text))
+        rows.append(cells)
+    return json.dumps(rows, ensure_ascii=False)
+
+
+BLIP_TAG = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
+R_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
+IMAGE_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif"}
+
+
+def save_images(p: Paragraph) -> list[str]:
+    """Write the paragraph's embedded pictures to IMAGE_DIR, named by content
+    hash, and return their web paths. Shapes without a picture (lines, boxes)
+    and formats a browser cannot show are skipped."""
+    paths = []
+    for blip in p._p.iter(BLIP_TAG):
+        part = p.part.related_parts.get(blip.get(R_EMBED))
+        ext = IMAGE_EXT.get(part.content_type) if part is not None else None
+        if not ext:
+            continue
+        name = f"{hashlib.sha1(part.blob).hexdigest()[:16]}.{ext}"
+        IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+        target = IMAGE_DIR / name
+        if not target.exists():
+            target.write_bytes(part.blob)
+        paths.append(f"doc-images/{name}")
+    return paths
+
+
+def underline_marks(p: Paragraph, text: str) -> list[str]:
+    """The underlined stretches of `text` (a paragraph, or one line of it),
+    verbatim and in order. The author underlines for emphasis."""
+    segments, current = [], []
+    for r in p.runs:
+        if r.underline:
+            current.append(r.text)
+        else:
+            segments.append("".join(current))
+            current = []
+    segments.append("".join(current))
+    marks = []
+    for seg in segments:
+        seg = clean(seg)
+        if any(c.isalpha() for c in seg) and seg in text:
+            marks.append(seg)
+    return marks
+
+
+def is_bordered(p: Paragraph) -> bool:
+    """A paragraph border marks the author's call-out boxes."""
+    return p._p.find(f"{qn('w:pPr')}/{qn('w:pBdr')}") is not None

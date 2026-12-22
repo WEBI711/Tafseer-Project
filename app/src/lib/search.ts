@@ -51,8 +51,8 @@ export async function surahView(number: number): Promise<SurahView | null> {
   );
   if (!parts.length) return null;
 
-  const frontMatter = await query<{ part_id: number; label: string | null; text: string | null }>(
-    `SELECT f.part_id, f.label, f.text
+  const frontMatter = await query<{ part_id: number; label: string | null; text: string | null; items: Item[] }>(
+    `SELECT f.part_id, f.label, f.text, f.items
      FROM front_matter_unit f JOIN part p ON p.id = f.part_id
      WHERE p.surah_number = $1 ORDER BY f.part_id, f.ord`,
     [number],
@@ -83,9 +83,9 @@ export async function surahView(number: number): Promise<SurahView | null> {
   );
 
   const commentary = await query<{
-    section_id: number; unit_ord: number; ord: number; kind: string; text: string; ref: string | null; marks: Mark[];
+    section_id: number; unit_ord: number; ord: number; kind: string; text: string; ref: string | null; marks: Mark[]; boxed: boolean;
   }>(
-    `SELECT s.id AS section_id, u.ord AS unit_ord, ci.ord, ci.kind, ci.text, ci.ref, ci.marks
+    `SELECT s.id AS section_id, u.ord AS unit_ord, ci.ord, ci.kind, ci.text, ci.ref, ci.marks, ci.boxed
      FROM commentary_item ci
      JOIN ayah_unit u ON u.id = ci.ayah_unit_id
      JOIN section s ON s.id = u.section_id
@@ -105,11 +105,11 @@ export async function surahView(number: number): Promise<SurahView | null> {
     [number],
   );
 
-  const commByUnit = new Map<string, { kind: string; text: string; ref: string | null; marks: Mark[] }[]>();
+  const commByUnit = new Map<string, Item[]>();
   for (const c of commentary) {
     const key = `${c.section_id}:${c.unit_ord}`;
     const list = commByUnit.get(key) ?? [];
-    list.push({ kind: c.kind, text: c.text, ref: c.ref, marks: c.marks });
+    list.push({ kind: c.kind, text: c.text, ref: c.ref, marks: c.marks, boxed: c.boxed });
     commByUnit.set(key, list);
   }
   const unitsBySection = new Map<number, typeof units>();
@@ -133,6 +133,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
     for (const f of frontMatter.filter((f) => f.part_id === part.id)) {
       if (f.label) push({ kind: "heading", text: f.label, ref_surah: null, ref_ayah: null, section_id: null });
       if (f.text) push({ kind: "prose", text: f.text, ref_surah: null, ref_ayah: null, section_id: null });
+      for (const it of f.items ?? []) push(itemBlock(it));
     }
     const index = part.section_index;
     if (index?.titles?.length) {
@@ -142,7 +143,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
 
     for (const sec of sections.filter((s) => s.part_id === part.id)) {
       if (sec.title) push({ kind: "section_heading", text: sec.title, ref_surah: null, ref_ayah: null, section_id: sec.id });
-      for (const it of sec.intro ?? []) push({ kind: itemKind(it), text: it.ref ? `(${it.ref}) ${it.text}` : it.text, ref_surah: null, ref_ayah: null, section_id: null, marks: markTexts(it.marks) });
+      for (const it of sec.intro ?? []) push(itemBlock(it));
       for (const u of unitsBySection.get(0) ?? []) { /* unreachable, keeps types honest */ }
       for (const u of units.filter((x) => x.section_id === sec.id)) {
         for (const a of u.arabic_lines ?? []) push({ kind: "arabic", text: a, ref_surah: null, ref_ayah: null, section_id: null });
@@ -153,7 +154,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
           push({ kind: "translation", text: t.text, ref_surah: t.ref_surah, ref_ayah: ayah, section_id: null, ref_label: t.ref || null });
         }
         for (const c of commByUnit.get(`${sec.id}:${u.ord}`) ?? []) {
-          push({ kind: itemKind(c), text: c.ref ? `(${c.ref}) ${c.text}` : c.text, ref_surah: null, ref_ayah: null, section_id: null, marks: markTexts(c.marks) });
+          push(itemBlock(c));
         }
       }
     }
@@ -161,7 +162,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
       // The recap id anchors the block so the Explorer's takeaways entry can
       // scroll straight to it.
       if (r.title) push({ kind: "heading", text: r.title, ref_surah: null, ref_ayah: null, section_id: null, recap_id: r.id });
-      for (const it of r.items ?? []) push({ kind: blockKind(it.kind), text: it.text, ref_surah: null, ref_ayah: null, section_id: null, marks: markTexts(it.marks) });
+      for (const it of r.items ?? []) push({ ...itemBlock(it), kind: blockKind(it.kind), text: it.text });
     }
     return { source_file: part.source_file, juz: part.juz, blocks, cover: part.opens_juz ? covers.get(part.juz) ?? null : null };
   });
@@ -177,16 +178,31 @@ export async function surahView(number: number): Promise<SurahView | null> {
  */
 const BLOCK_KINDS: DocBlock["kind"][] = [
   "heading", "list_item", "arabic", "translation", "lesson", "hadith", "cross_ref", "quote", "ayah_quote",
+  "table", "image",
 ];
 
 /** A commentary item as stored in jsonb (section intro, recap items). */
-type Item = { kind: string; text: string; ref?: string | null; marks?: Mark[] };
+type Item = { kind: string; text: string; ref?: string | null; marks?: Mark[]; boxed?: boolean };
 type Mark = { kind: string; text: string };
 
-/** The quoted ayah words of an item's marks. */
-function markTexts(marks: Mark[] | null | undefined): string[] | undefined {
-  const texts = (marks ?? []).filter((m) => m.kind === "ayah").map((m) => m.text);
+/** The texts of an item's marks of one kind: quoted ayah words by default, or underlined words. */
+function markTexts(marks: Mark[] | null | undefined, kind: "ayah" | "underline" = "ayah"): string[] | undefined {
+  const texts = (marks ?? []).filter((m) => m.kind === kind).map((m) => m.text);
   return texts.length ? texts : undefined;
+}
+
+/** A commentary, intro, recap or front-matter item as a reader block. */
+function itemBlock(item: Item): Omit<DocBlock, "ord"> {
+  return {
+    kind: itemKind(item),
+    text: item.ref ? `(${item.ref}) ${item.text}` : item.text,
+    ref_surah: null,
+    ref_ayah: null,
+    section_id: null,
+    marks: markTexts(item.marks),
+    underlines: markTexts(item.marks, "underline"),
+    boxed: item.boxed || undefined,
+  };
 }
 
 /**
