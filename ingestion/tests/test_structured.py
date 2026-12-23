@@ -5,6 +5,7 @@ Guards the formatting the reader needs from the Word docs:
   2. bordered paragraphs (call-out boxes) are flagged boxed
   3. underlined words are kept as underline marks
   4. tables are stored as a JSON grid at their place in the text
+  5. one paragraph with the next ayah's Arabic and translation opens that ayah
 """
 from __future__ import annotations
 
@@ -22,12 +23,14 @@ from tafseer_ingest.structured import _body_items, _parse_segment  # noqa: E402
 
 AYAH_1_AR = "بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ"
 AYAH_2_AR = "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ"
+AYAH_3_AR = "الرَّحْمَنِ الرَّحِيمِ"
 
 
 def main() -> int:
     units = parse_units(build_doc())
 
-    assert [(len(u["arabic_lines"]), u["translation"]["ref"]) for u in units] == [(1, "1:1"), (1, "1:2")], units
+    assert [(len(u["arabic_lines"]), u["translation"]["ref"]) for u in units] == [
+        (1, "1:1"), (1, "1:2"), (1, "1:3")], units
     first = units[0]["commentary"]
     assert not any(c["kind"] == "quote" for c in first), f"ayah 2's Arabic became a quote: {first}"
 
@@ -61,6 +64,8 @@ def build_doc():
     doc.add_paragraph("(1:2) All praise belongs to Allah.")
     table = doc.add_table(rows=1, cols=2)
     table.cell(0, 0).text, table.cell(0, 1).text = "Theme", "Guidance"
+    doc.add_paragraph("Commentary on the second ayah.")
+    doc.add_paragraph(f"{AYAH_3_AR}\n(1:3) The Most Merciful, the Most Kind.")
     return doc
 
 

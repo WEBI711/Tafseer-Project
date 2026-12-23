@@ -379,6 +379,9 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
     in_recap = False
     recap = None
     index_header, index_titles, index_mode = None, None, False
+    # True when the index block comes right after a section heading (Al-Fatiha:
+    # "GROUP 1: …" then "Introduction to the sections"), not before it
+    index_after_heading = False
     seen_surah_heading = False
 
     def close_unit():
@@ -419,7 +422,10 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
         elif section is not None:
             section["intro"].append(item)
         elif front:
-            front[-1]["items"].append(item)
+            # the front unit's text is its paragraphs joined by line breaks;
+            # after_line keeps the item's place between them
+            lines = front[-1]["text"].split("\n") if front[-1]["text"] else []
+            front[-1]["items"].append({**item, "after_line": len(lines)})
         else:
             part["extras"].append(item)
 
@@ -475,6 +481,8 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
         if m:
             index_header, index_titles = text.rstrip(":"), []
             index_mode = True
+            index_after_heading = (unit is None and section is not None
+                                   and not section["ayah_units"] and not section["intro"])
             continue
         if index_mode:
             # index entries are heading-shaped lines; real body content ends
@@ -490,7 +498,7 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
                     or _label_of(ln, bold) is not None)
             cand = text.split("\n") if "\n" in text else [text]
             if any(_ends(ln.strip()) for ln in cand if ln.strip()):
-                part["section_index"] = {"header": index_header, "titles": index_titles}
+                part["section_index"] = section_index(index_header, index_titles, index_after_heading)
                 index_header, index_titles, index_mode = None, None, False
                 # fall through to normal handling of this line
             else:
@@ -599,10 +607,11 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
             close_unit()
 
         # a mixed paragraph (prose/Arabic + an embedded translation line) is
-        # split at the embedded line (rule 5) — only at a unit boundary;
-        # inside open commentary the paragraph stays whole (lossless)
-        if unit is None and "\n" in text:
-            lines_ = [l.strip() for l in text.split("\n") if l.strip()]
+        # split at the embedded line (rule 5) — at a unit boundary, or inside
+        # open commentary when the paragraph opens with the next ayah's Arabic;
+        # other paragraphs inside open commentary stay whole (lossless)
+        lines_ = [l.strip() for l in text.split("\n") if l.strip()]
+        if "\n" in text and (unit is None or is_arabic(lines_[0])):
             def _same(l):
                 t = parse_translation_line(l, part["surah_number"])
                 return t and t["ref_surah"] in (None, part["surah_number"])
@@ -641,7 +650,7 @@ def _parse_segment(items: list, skip_pre_surah: bool, path: Path,
     close_section()
     close_recap()
     if index_titles is not None:
-        part["section_index"] = {"header": index_header, "titles": index_titles}
+        part["section_index"] = section_index(index_header, index_titles, index_after_heading)
 
     # part range + chunk flags from the CP coverage map
     row = next((c for c in cp_coverage if c["surah_number"] == part["surah_number"]), None)
@@ -973,3 +982,11 @@ def underline_marks(p: Paragraph, text: str) -> list[str]:
 def is_bordered(p: Paragraph) -> bool:
     """A paragraph border marks the author's call-out boxes."""
     return p._p.find(f"{qn('w:pPr')}/{qn('w:pBdr')}") is not None
+
+
+def section_index(header: str | None, titles: list[str], after_heading: bool) -> dict:
+    """The part's "Introduction to the sections" block."""
+    index = {"header": header, "titles": titles}
+    if after_heading:
+        index["after_heading"] = True
+    return index

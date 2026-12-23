@@ -38,7 +38,7 @@ export async function surahView(number: number): Promise<SurahView | null> {
     id: number; source_file: string; juz: number; surah_number: number;
     name_en: string; bismillah: string | null; chunk_marker: string | null;
     from_ayah: number; to_ayah: number;
-    section_index: { header: string | null; titles: string[] } | null;
+    section_index: SectionIndex | null;
     opens_juz: boolean;
   };
   const parts = await query<PartRow>(
@@ -132,17 +132,16 @@ export async function surahView(number: number): Promise<SurahView | null> {
     // Name / Period of Revelation / Subject and Topics, as the Word doc sets them under the surah title
     for (const f of frontMatter.filter((f) => f.part_id === part.id)) {
       if (f.label) push({ kind: "heading", text: f.label, ref_surah: null, ref_ayah: null, section_id: null });
-      if (f.text) push({ kind: "prose", text: f.text, ref_surah: null, ref_ayah: null, section_id: null });
-      for (const it of f.items ?? []) push(itemBlock(it));
+      for (const b of frontMatterBlocks(f.text, f.items ?? [])) push(b);
     }
+    // the index sits before the first section heading, or right after it
+    // where the Word doc puts it there (Al-Fatiha's "GROUP 1")
     const index = part.section_index;
-    if (index?.titles?.length) {
-      push({ kind: "heading", text: index.header ?? "Introduction to the sections", ref_surah: null, ref_ayah: null, section_id: null });
-      for (const title of index.titles) push({ kind: "list_item", text: title, ref_surah: null, ref_ayah: null, section_id: null });
-    }
+    if (!index?.after_heading) for (const b of sectionIndexBlocks(index)) push(b);
 
-    for (const sec of sections.filter((s) => s.part_id === part.id)) {
+    for (const [i, sec] of sections.filter((s) => s.part_id === part.id).entries()) {
       if (sec.title) push({ kind: "section_heading", text: sec.title, ref_surah: null, ref_ayah: null, section_id: sec.id });
+      if (i === 0 && index?.after_heading) for (const b of sectionIndexBlocks(index)) push(b);
       for (const it of sec.intro ?? []) push(itemBlock(it));
       for (const u of unitsBySection.get(0) ?? []) { /* unreachable, keeps types honest */ }
       for (const u of units.filter((x) => x.section_id === sec.id)) {
@@ -182,7 +181,8 @@ const BLOCK_KINDS: DocBlock["kind"][] = [
 ];
 
 /** A commentary item as stored in jsonb (section intro, recap items). */
-type Item = { kind: string; text: string; ref?: string | null; marks?: Mark[]; boxed?: boolean };
+type Item = { kind: string; text: string; ref?: string | null; marks?: Mark[]; boxed?: boolean; after_line?: number };
+type SectionIndex = { header: string | null; titles: string[]; after_heading?: boolean };
 type Mark = { kind: string; text: string };
 
 /** The texts of an item's marks of one kind: quoted ayah words by default, or underlined words. */
@@ -218,6 +218,35 @@ function itemKind(item: { kind: string; text?: string; ref?: string | null }): D
 
 function blockKind(kind: string): DocBlock["kind"] {
   return (BLOCK_KINDS as string[]).includes(kind) ? (kind as DocBlock["kind"]) : "prose";
+}
+
+/** The "Introduction to the sections" heading and its list of section titles. */
+function sectionIndexBlocks(index: SectionIndex | null): Omit<DocBlock, "ord">[] {
+  if (!index?.titles?.length) return [];
+  const block = (kind: DocBlock["kind"], text: string) => ({ kind, text, ref_surah: null, ref_ayah: null, section_id: null });
+  return [
+    block("heading", index.header ?? "Introduction to the sections"),
+    ...index.titles.map((title) => block("list_item", title)),
+  ];
+}
+
+/**
+ * A front-matter unit's prose with its tables and images put back between
+ * the paragraphs: an item's after_line is the number of text lines before it.
+ */
+function frontMatterBlocks(text: string | null, items: Item[]): Omit<DocBlock, "ord">[] {
+  const lines = text ? text.split("\n") : [];
+  const prose = (from: number, to: number) => lines.slice(from, to).join("\n");
+  const blocks: Omit<DocBlock, "ord">[] = [];
+  let cursor = 0;
+  for (const it of items) {
+    const at = Math.min(it.after_line ?? lines.length, lines.length);
+    if (at > cursor && prose(cursor, at).trim()) blocks.push({ kind: "prose", text: prose(cursor, at), ref_surah: null, ref_ayah: null, section_id: null });
+    cursor = Math.max(cursor, at);
+    blocks.push(itemBlock(it));
+  }
+  if (prose(cursor, lines.length).trim()) blocks.push({ kind: "prose", text: prose(cursor, lines.length), ref_surah: null, ref_ayah: null, section_id: null });
+  return blocks;
 }
 
 /** Cover pages of the given juz, keyed by juz number. */
