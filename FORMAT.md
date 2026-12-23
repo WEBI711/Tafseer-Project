@@ -107,6 +107,10 @@ Changelog v1 → v2 (from auditor reports):
   they appear: recap, ayah unit, section intro, then front-matter `items`.
   An Arabic paragraph followed by a same-surah translation opens that ayah's
   unit (rule 8 does not apply), and the translation joins it.
+  The same holds for one paragraph that holds the Arabic and the translation
+  line, also inside open commentary (rule 5). Front-matter `items` carry
+  `after_line` (text lines before the item). `section_index.after_heading:
+  true` when the index follows the first section heading (Al-Fatiha).
 
 Agreed decisions baked into this draft (unchanged):
 
