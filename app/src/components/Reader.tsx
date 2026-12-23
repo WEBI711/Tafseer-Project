@@ -171,10 +171,18 @@ function DocumentBody({
 }) {
   const out: React.ReactNode[] = [];
   let list: DocBlock[] = [];
+  // consecutive boxed blocks are one call-out box in the source
+  let box: { firstOrd: number; nodes: React.ReactNode[] } | null = null;
+  const emit = (node: React.ReactNode) => (box ? box.nodes : out).push(node);
+  const flushBox = () => {
+    if (!box) return;
+    out.push(<div className="callout" key={`box-${box.firstOrd}`}>{box.nodes}</div>);
+    box = null;
+  };
 
   const flushList = () => {
     if (list.length === 0) return;
-    out.push(
+    emit(
       <ul className="doc-list" key={`list-${list[0].ord}`}>
         {list.map((b) => (
           <li key={b.ord} data-kind={b.kind} data-ord={b.ord}>
@@ -187,6 +195,13 @@ function DocumentBody({
   };
 
   for (const b of blocks) {
+    if (!b.boxed && box) {
+      flushList();
+      flushBox();
+    } else if (b.boxed && !box) {
+      flushList();
+      box = { firstOrd: b.ord, nodes: [] };
+    }
     if (b.kind === "list_item") {
       list.push(b);
       continue;
@@ -195,10 +210,10 @@ function DocumentBody({
     const blockView = (
       <BlockView block={b} docIndex={docIndex} key={b.ord} />
     );
-    // Tables store a JSON grid — raw-text editing would corrupt them, so only
-    // the plain text blocks get the inline editor.
-    out.push(
-      edit && b.kind !== "table" ? (
+    // Tables store a JSON grid and images a file path — raw-text editing would
+    // corrupt them, so only the plain text blocks get the inline editor.
+    emit(
+      edit && b.kind !== "table" && b.kind !== "image" ? (
         <EditableBlock block={b} sourceFile={edit.sourceFile} onEdited={edit.onEdited} key={b.ord}>
           {blockView}
         </EditableBlock>
@@ -208,7 +223,7 @@ function DocumentBody({
     );
     // section headings take the demo's ornamental rule underneath
     if (b.kind === "section_heading") {
-      out.push(
+      emit(
         <div className="orn" key={`orn-${b.ord}`}>
           <span>۞</span>
         </div>,
@@ -216,6 +231,7 @@ function DocumentBody({
     }
   }
   flushList();
+  flushBox();
   return <>{out}</>;
 }
 
@@ -277,7 +293,7 @@ function BlockView({ block, docIndex }: { block: DocBlock; docIndex: number }) {
     case "cross_ref":
       return (
         <div className="pull" id={id} {...meta}>
-          <CommentaryText content={block.text} className="pull-lead" marks={block.marks} />
+          <CommentaryText content={block.text} className="pull-lead" marks={block.marks} underlines={block.underlines} />
         </div>
       );
     // a paragraph that is all quoted ayah text, set like a translation line
@@ -297,6 +313,13 @@ function BlockView({ block, docIndex }: { block: DocBlock; docIndex: number }) {
       );
     case "table":
       return <TableBlock block={block} id={id} meta={meta} />;
+    // a picture from the source docx; the text is its path under public/
+    case "image":
+      return (
+        <figure className="doc-figure" id={id} {...meta}>
+          <img src={`/${block.text}`} alt="" loading="lazy" />
+        </figure>
+      );
     default:
       return (
         <CommentaryText
@@ -305,6 +328,7 @@ function BlockView({ block, docIndex }: { block: DocBlock; docIndex: number }) {
           dataKind={block.kind}
           dataOrd={block.ord}
           marks={block.marks}
+          underlines={block.underlines}
         />
       );
   }
@@ -707,7 +731,10 @@ function sectionsFromDoc(blocks: DocBlock[], docIndex: number): SpeechSection[] 
     docIndex,
     headingOrd: s.headingOrd,
     firstOrd: s.blocks[0].ord,
-    blocks: s.blocks.map((b) => ({ ord: b.ord, text: speakableText(b), lang: speechLang(b.kind) })),
+    // images have nothing to read aloud
+    blocks: s.blocks
+      .filter((b) => b.kind !== "image")
+      .map((b) => ({ ord: b.ord, text: speakableText(b), lang: speechLang(b.kind) })),
   }));
 }
 

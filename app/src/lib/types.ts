@@ -61,7 +61,8 @@ export type DocBlock = {
     | "hadith"
     | "cross_ref"
     | "quote"
-    | "ayah_quote";
+    | "ayah_quote"
+    | "image";
   text: string;
   ref_surah: number | null;
   ref_ayah: number | null;
@@ -71,6 +72,10 @@ export type DocBlock = {
   ref_label?: string | null;
   /** Ayah words the author quotes inside this paragraph, verbatim and in order. */
   marks?: string[];
+  /** Words the author underlines for emphasis, verbatim and in order. */
+  underlines?: string[];
+  /** Set in a bordered call-out box in the source; consecutive boxed blocks share one box. */
+  boxed?: boolean;
 };
 
 /** One source docx, as it was written. */

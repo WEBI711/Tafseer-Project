@@ -113,10 +113,10 @@ def load_juz(conn: psycopg.Connection, inst: dict) -> dict:
                     for ord_, item in enumerate(unit.get("commentary") or [], start=1):
                         cur.execute(
                             """INSERT INTO commentary_item
-                               (ayah_unit_id, ord, kind, text, ref, marks)
-                               VALUES (%s,%s,%s,%s,%s,%s)""",
+                               (ayah_unit_id, ord, kind, text, ref, marks, boxed)
+                               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
                             (unit_id, ord_, item["kind"], item["text"], item.get("ref"),
-                             json.dumps(item.get("marks") or [])))
+                             json.dumps(item.get("marks") or []), bool(item.get("boxed"))))
                         counts["commentary"] += 1
 
             for ord_, recap in enumerate(part.get("recaps") or [], start=1):

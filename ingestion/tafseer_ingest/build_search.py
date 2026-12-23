@@ -89,7 +89,7 @@ def build_search(embed: bool) -> dict:
                         # A translation quoted from another surah (kind quote with a ref) is ayah text.
                         """SELECT CASE WHEN kind = 'quote' AND ref IS NOT NULL THEN 'ayah_quote' ELSE kind END,
                                   text, marks
-                           FROM commentary_item WHERE ayah_unit_id = %s ORDER BY ord""",
+                           FROM commentary_item WHERE ayah_unit_id = %s AND kind <> 'image' ORDER BY ord""",
                         (unit_id,),
                     ).fetchall()
                     builder.unit(sec_title, arabic_lines, translation, items)
@@ -125,7 +125,8 @@ def join_note(label, text, items) -> str:
     elif label:
         parts.append(label)
     for it in items or []:
-        parts.append(it["text"])
+        if it.get("kind") != "image":  # an image item's text is its file path
+            parts.append(it["text"])
     return "\n".join(p for p in parts if p).strip()
 
 

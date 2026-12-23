@@ -241,6 +241,7 @@ export function primeVoices(): void {
  *  Lives here (not in the Reader) so the server's pre-generation queue speaks
  *  exactly the same text — and therefore hits the same cache keys. */
 export function speakableText(block: { kind: string; text: string }): string {
+  if (block.kind === "image") return ""; // the text is a file path
   if (block.kind !== "table") return block.text;
   try {
     const rows: unknown = JSON.parse(block.text);

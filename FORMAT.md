@@ -98,6 +98,15 @@ Changelog v1 → v2 (from auditor reports):
   — the exact quoted words, in order (words, not offsets: the app tidies
   whitespace). Stored in `commentary_item.marks` (migration 010) and in the
   jsonb items of `section.intro` / `recap.items`.
+- **v9:** reader formatting from the docx. Underlined words add
+  `marks: [{kind: "underline", text}]` (same rules as ayah marks). A paragraph
+  with a Word border (the author's call-out boxes) sets `boxed: true`
+  (`commentary_item.boxed`, migration 011). Tables are `kind: table` items with
+  a JSON grid of cell texts; pictures are `kind: image` items whose text is the
+  file path under `app/public/` (`doc-images/<sha1>.png|jpg`). Both sit where
+  they appear: recap, ayah unit, section intro, then front-matter `items`.
+  An Arabic paragraph followed by a same-surah translation opens that ayah's
+  unit (rule 8 does not apply), and the translation joins it.
 
 Agreed decisions baked into this draft (unchanged):
 
@@ -225,6 +234,8 @@ Recap                ("BEAUTIFUL DIVISION…", "MY KEY TAKEAWAYS")
    hang directly off the part in a single default section titled by the surah.
 8. **Mid-unit Arabic requotes** with English restatement are commentary
    `kind: quote` — `arabic_lines` is reserved for the unit's opening verse.
+   Arabic that leads into a same-surah translation line is that next ayah's
+   opening verse, not a requote (v9).
 9. **Source typos in refs** are kept verbatim with a `ref_as_written` note.
    Never silently correct a ref.
 10. **Section-title index vs body headings.** Every multi-section docx opens
